@@ -1,8 +1,8 @@
 # Publicacao Azure para apresentacao do TCC
 
-Aplicativo: https://fiscalguard-tcc-758a9.azurewebsites.net
+Aplicativo: https://fiscalguard.azurewebsites.net
 Grupo de recursos: fiscalguard-tcc (Brazil South).
-App Service: fiscalguard-tcc-758a9, plano Linux F1.
+App Service: fiscalguard, plano Linux F1.
 PostgreSQL Flexible Server: fiscalguard-tcc-db-758a9, B1ms, 32 GB.
 
 O frontend e a API ficam no mesmo site. O build de producao usa URLs relativas para a API.
@@ -15,7 +15,7 @@ Acompanhar em https://github.com/FiscalGuard/fiscalguard/actions.
 Tambem e possivel executar manualmente em Actions > Publicar FiscalGuard na Azure > Run workflow, selecionando master.
 
 A autenticacao utiliza OpenID Connect com a identidade fiscalguard-github-deploy.
-A identidade tem permissao Website Contributor somente no aplicativo fiscalguard-tcc-758a9.
+A identidade tem permissao Website Contributor no aplicativo fiscalguard. A permissao no aplicativo anterior fiscalguard-tcc-758a9 foi mantida durante a transicao.
 A credencial federada aceita apenas o repositorio FiscalGuard/fiscalguard na branch master.
 As variaveis AZURE_CLIENT_ID, AZURE_TENANT_ID e AZURE_SUBSCRIPTION_ID ficam em Settings > Secrets and variables > Actions > Variables.
 Esses identificadores nao sao senhas. As credenciais do banco permanecem no App Service.
@@ -33,7 +33,7 @@ Para voltar uma alteracao, reverter o commit e enviar o revert para master.
 dotnet publish src/FiscalGuard.Api/FiscalGuard.Api.csproj -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -o .tmp/azure-publish
 Copy-Item frontend/dist .tmp/azure-publish/wwwroot -Recurse -Force
 Compress-Archive .tmp/azure-publish/* .tmp/azure-fiscalguard.zip -Force
-az webapp deploy -g fiscalguard-tcc -n fiscalguard-tcc-758a9 --src-path .tmp/azure-fiscalguard.zip --type zip
+az webapp deploy -g fiscalguard-tcc -n fiscalguard --src-path .tmp/azure-fiscalguard.zip --type zip
 ```
 
 Inicializacao do App Service:

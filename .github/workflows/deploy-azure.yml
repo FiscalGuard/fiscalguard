@@ -63,11 +63,11 @@ jobs:
         run: >-
           az webapp deploy
           --resource-group fiscalguard-tcc
-          --name fiscalguard-tcc-758a9
+          --name fiscalguard
           --src-path deploy.zip
           --type zip
           --timeout 1200000
 
       - name: Verificar API publicada
         run: |
-          curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors --max-time 30 https://fiscalguard-tcc-758a9.azurewebsites.net/health
+          curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors --max-time 30 https://fiscalguard.azurewebsites.net/health
