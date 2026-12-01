@@ -98,17 +98,20 @@ public static class DependencyInjection
         {
             var jobKey = new JobKey(nameof(FiscalMonitoringJob));
             q.AddJob<FiscalMonitoringJob>(opts => opts.WithIdentity(jobKey));
-            q.AddTrigger(opts => opts
+                q.AddTrigger(opts => opts
                 .ForJob(jobKey)
                 .WithIdentity($"{nameof(FiscalMonitoringJob)}-trigger")
                 .WithSimpleSchedule(x => x.WithIntervalInMinutes(intervalMinutes).RepeatForever()));
 
-            var notificationJobKey = new JobKey(nameof(NotificationDeliveryJob));
-            q.AddJob<NotificationDeliveryJob>(opts => opts.WithIdentity(notificationJobKey));
-            q.AddTrigger(opts => opts
-                .ForJob(notificationJobKey)
-                .WithIdentity($"{nameof(NotificationDeliveryJob)}-trigger")
-                .WithSimpleSchedule(x => x.WithIntervalInMinutes(1).RepeatForever()));
+            if (!string.Equals(configuration["Demo:Enabled"], "true", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(configuration["Smtp:Host"]))
+            {
+                var notificationJobKey = new JobKey(nameof(NotificationDeliveryJob));
+                q.AddJob<NotificationDeliveryJob>(opts => opts.WithIdentity(notificationJobKey));
+                q.AddTrigger(opts => opts
+                    .ForJob(notificationJobKey)
+                    .WithIdentity($"{nameof(NotificationDeliveryJob)}-trigger")
+                    .WithSimpleSchedule(x => x.WithIntervalInMinutes(1).RepeatForever()));
+            }
         });
         services.AddQuartzHostedService(options => options.WaitForJobsToComplete = true);
 

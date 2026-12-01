@@ -45,7 +45,7 @@ chmod +x /home/site/wwwroot/FiscalGuard.Api && /home/site/wwwroot/FiscalGuard.Ap
 ## Configuracao
 
 As credenciais ficam nas configuracoes do App Service, nunca no Git:
-PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD e Jwt__Secret.
+ConnectionStrings__DefaultConnection (com SSL Mode=Require), Cors__AllowedOrigins__0=https://fiscalguard.azurewebsites.net e Jwt__Secret. PGHOST deve ficar vazio quando a connection string for a fonte de configuracao.
 Database__ApplyMigrations=true aplica as migrations ao iniciar.
 Database__SeedDemo=true cria os dados de demonstracao e o acesso descrito no README.
 O PostgreSQL permite conexoes de servicos Azure; nao permite indiscriminadamente qualquer IP da internet.
@@ -57,3 +57,9 @@ O plano F1 possui cotas e pode suspender a aplicacao. Abrir e testar o sistema a
 O PostgreSQL e tarifado: cobertura depende da franquia e creditos restantes da assinatura estudante.
 Acompanhar os custos no portal e excluir os recursos quando nao forem mais necessarios, apos salvar os dados desejados.
 Os arquivos Dockerfile e render.yaml sao uma alternativa de hospedagem, nao usados nesta implantacao Azure.
+
+## Modo de demonstracao sem SMTP
+
+Demo__Enabled=true permite iniciar a demonstracao sem SMTP configurado. Nesse caso, o job de entrega de e-mails nao e agendado e as notificacoes pendentes nao sao marcadas como enviadas. Se Smtp__Host estiver configurado, remetente e TLS continuam obrigatorios. Em producao comercial, desabilitar Demo__Enabled e configurar SMTP real.
+
+ASPNETCORE_FORWARDEDHEADERS_ENABLED=true permite reconhecer HTTPS no proxy do App Service.

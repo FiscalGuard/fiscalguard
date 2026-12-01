@@ -186,12 +186,13 @@ static void ValidateRuntimeConfiguration(IConfiguration configuration, IHostEnvi
             throw new InvalidOperationException("O provedor fiscal Mock não pode ser habilitado fora de Development.");
         }
 
-        if (string.IsNullOrWhiteSpace(configuration["Smtp:Host"]) || string.IsNullOrWhiteSpace(configuration["Smtp:From"]))
+        var requireSmtp = !configuration.GetValue<bool>("Demo:Enabled") || !string.IsNullOrWhiteSpace(configuration["Smtp:Host"]);
+        if (requireSmtp && (string.IsNullOrWhiteSpace(configuration["Smtp:Host"]) || string.IsNullOrWhiteSpace(configuration["Smtp:From"])))
         {
             throw new InvalidOperationException("SMTP:Host e Smtp:From são obrigatórios fora de Development.");
         }
 
-        if (!bool.TryParse(configuration["Smtp:EnableSsl"], out var smtpSsl) || !smtpSsl)
+        if (requireSmtp && (!bool.TryParse(configuration["Smtp:EnableSsl"], out var smtpSsl) || !smtpSsl))
         {
             throw new InvalidOperationException("O SMTP de produção deve exigir TLS.");
         }
