@@ -44,7 +44,8 @@ export function CompanyFormPage() {
           responsibleName: form.get('responsibleName'),
           notes: form.get('notes'),
           tags: form.get('tags'),
-          monitoringFrequency: Number(form.get('monitoringFrequency'))
+          operationalSegment: form.get('operationalSegment'),
+          fiscalProfile: form.get('fiscalProfile')
         })
       });
       navigate(isEditing && id ? `/app/empresas/${id}` : '/app/empresas');
@@ -91,12 +92,6 @@ export function CompanyFormPage() {
                 <option value="2">Lucro Presumido</option>
                 <option value="3">Lucro Real</option>
               </SelectField>
-              <SelectField name="monitoringFrequency" label="Frequência de monitoramento" defaultValue={toMonitoringFrequencyValue(company?.monitoringFrequency)}>
-                <option value="0">Manual</option>
-                <option value="1">Diária</option>
-                <option value="7">Semanal</option>
-                <option value="30">Mensal</option>
-              </SelectField>
             </div>
           </FormSection>
 
@@ -106,6 +101,24 @@ export function CompanyFormPage() {
               <Field name="phone" label="Telefone" placeholder="(00) 00000-0000" defaultValue={company?.phone ?? ''} />
               <Field name="responsibleName" label="Responsável" placeholder="Nome do responsável" defaultValue={company?.responsibleName ?? ''} />
               <Field name="tags" label="Tags" placeholder="Ex.: prioridade, serviços, varejo" defaultValue={company?.tags ?? ''} />
+            </div>
+          </FormSection>
+
+          <FormSection icon={Radar} title="Perfil para inteligência fiscal" description="Camada de curadoria do escritório para cruzar notícias oficiais com a realidade operacional do cliente.">
+            <div className="grid gap-4 md:grid-cols-2">
+              <SelectField name="operationalSegment" label="Segmento operacional" defaultValue={company?.operationalSegment ?? ''}>
+                <option value="">Não classificado</option>
+                <option value="comercio-varejo">Comércio / varejo</option>
+                <option value="servicos">Serviços</option>
+                <option value="industria">Indústria</option>
+                <option value="transporte-logistica">Transporte / logística</option>
+                <option value="saude">Saúde</option>
+                <option value="educacao">Educação</option>
+                <option value="tecnologia">Tecnologia</option>
+                <option value="construcao">Construção</option>
+                <option value="alimentacao">Alimentação</option>
+              </SelectField>
+              <Field name="fiscalProfile" label="Perfil fiscal monitorado" placeholder="Ex.: Simples, folha, NFS-e, ICMS ST" defaultValue={company?.fiscalProfile ?? ''} />
             </div>
           </FormSection>
 
@@ -208,15 +221,3 @@ function toTaxRegimeValue(value: CompanyDetails['taxRegime'] | undefined) {
   return map[value] ?? '1';
 }
 
-function toMonitoringFrequencyValue(value: CompanyDetails['monitoringFrequency'] | undefined) {
-  if (value == null) return '7';
-  if (typeof value === 'number') return String(value);
-  if (/^\d+$/.test(value)) return value;
-  const map: Record<string, string> = {
-    Manual: '0',
-    Daily: '1',
-    Weekly: '7',
-    Monthly: '30'
-  };
-  return map[value] ?? '7';
-}

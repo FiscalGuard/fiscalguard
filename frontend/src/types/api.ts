@@ -36,6 +36,21 @@ export interface DashboardSummary {
   planName: string;
   cnpjLimit: number;
   daysRemaining: number;
+  pastDueSince?: string;
+  pastDueGraceEndsAt?: string;
+  cancellationRequestedAt?: string;
+  canCancel: boolean;
+}
+
+export interface BillingPayment {
+  providerPaymentId: string;
+  amount: number;
+  dueDate?: string;
+  createdAt?: string;
+  status: string;
+  billingType?: string;
+  invoiceUrl?: string;
+  bankSlipUrl?: string;
 }
 
 export interface DashboardRiskCompany {
@@ -76,7 +91,8 @@ export interface CompanyDetails extends CompanySummary {
   responsibleName?: string;
   notes?: string;
   tags?: string;
-  monitoringFrequency: number | string;
+  operationalSegment?: string;
+  fiscalProfile?: string;
   registrationStatus?: string;
   registrationStatusDate?: string;
   mainCnaeCode?: string;
@@ -129,6 +145,11 @@ export interface FiscalIssue {
   detectedAt: string;
   recommendation?: string;
   evidenceType: string;
+  assignedToUserId?: string;
+  assignedToName?: string;
+  dueAt?: string;
+  decision?: string;
+  notes?: string;
 }
 
 export interface FiscalIssueDetails extends FiscalIssue {
@@ -142,6 +163,29 @@ export interface FiscalIssueDetails extends FiscalIssue {
   recommendation?: string;
   evidenceType: string;
   deduplicationKey: string;
+  assignedToUserId?: string;
+  assignedToName?: string;
+  dueAt?: string;
+  decision?: string;
+  history: FiscalIssueHistory[];
+}
+
+export interface FiscalIssueHistory {
+  id: string;
+  action: string;
+  previousStatus: IssueStatus;
+  newStatus: IssueStatus;
+  previousAssigneeUserId?: string;
+  newAssigneeUserId?: string;
+  previousAssigneeName?: string;
+  newAssigneeName?: string;
+  previousDueAt?: string;
+  newDueAt?: string;
+  previousDecision?: string;
+  newDecision?: string;
+  notes?: string;
+  actorName?: string;
+  createdAt: string;
 }
 
 export interface AlertItem {
@@ -165,6 +209,100 @@ export interface RegulatoryRadarSummary {
   matchesStored: number;
   matchingModel: string;
   alerts: RegulatoryAlert[];
+}
+
+export interface RegulatoryTaxonomySummary {
+  generatedAt: string;
+  version: string;
+  segments: RegulatoryTaxonomySegment[];
+  profileHints: string[];
+}
+
+export interface RegulatoryTaxonomySegment {
+  key: string;
+  name: string;
+  description: string;
+  profileTerms: string[];
+  regulatoryTerms: string[];
+  businessValue: string;
+  suggestedUse: string;
+}
+
+export interface RegulatorySourceHealthSummary {
+  generatedAt: string;
+  totalSources: number;
+  onlineSources: number;
+  attentionSources: number;
+  offlineSources: number;
+  lastSuccessfulRunAt?: string;
+  sources: RegulatorySourceHealth[];
+}
+
+export interface RegulatorySourceHealth {
+  sourceKey: string;
+  sourceName: string;
+  status: string;
+  statusLabel: string;
+  lastRunAt?: string;
+  lastSuccessAt?: string;
+  documentsFoundLastRun: number;
+  documentsAcceptedLastRun: number;
+  totalRuns: number;
+  totalDocumentsAccepted: number;
+  successRatePercent: number;
+  averageDurationMs: number;
+  lastError?: string;
+  statusMessage?: string;
+}
+
+export interface CompanyAudit {
+  companyId: string;
+  legalName: string;
+  tradeName?: string;
+  cnpj: string;
+  fiscalStatus: FiscalStatusValue;
+  complianceStatus: string;
+  riskScore: number;
+  riskLevel: string;
+  registrationStatus?: string;
+  isSimplesOption?: boolean;
+  isMeiOption?: boolean;
+  mainCnaeCode?: string;
+  mainCnaeDescription?: string;
+  operationalSegment?: string;
+  fiscalProfile?: string;
+  lastConsultedAt?: string;
+  openIssues: number;
+  criticalIssues: number;
+  regulatorySignals: number;
+  complianceSummary: string;
+  nextAction: string;
+  recommendations: AuditRecommendation[];
+  cases: AuditCase[];
+}
+
+export interface AuditCase {
+  id: string;
+  title: string;
+  severity: string;
+  status: IssueStatus;
+  detectedAt: string;
+  assignedToUserId?: string;
+  assignedToName?: string;
+  dueAt?: string;
+  decision?: string;
+  notes?: string;
+  recommendation?: string;
+}
+
+export interface AuditRecommendation {
+  priority: string;
+  title: string;
+  description: string;
+  evidence: string;
+  suggestedAction: string;
+  source: string;
+  sourceUrl?: string;
 }
 
 export interface RegulatorySourceDiagnostic {
@@ -239,8 +377,11 @@ export interface Plan {
   cnpjLimit: number;
   userLimit: number;
   automatedMonitoring: boolean;
+  monitoringIntervalMinutes: number;
   emailAlerts: boolean;
   fullHistory: boolean;
+  monthlyPrice?: number | null;
+  checkoutConfigured: boolean;
 }
 
 export interface Subscription {
@@ -253,7 +394,34 @@ export interface Subscription {
   endsAt?: string;
   cnpjLimit: number;
   userLimit: number;
+  monitoringIntervalMinutes: number;
   activeCompanies: number;
   activeUsers: number;
   daysRemaining: number;
+  pastDueSince?: string;
+  pastDueGraceEndsAt?: string;
+  cancellationRequestedAt?: string;
+  canCancel: boolean;
+}
+
+export interface BillingCheckout {
+  id: string;
+  planCode: string;
+  planName: string;
+  monthlyPrice: number;
+  status: string;
+  checkoutUrl: string;
+}
+
+export interface BillingCheckoutStatus {
+  id: string;
+  planCode: string;
+  planName: string;
+  status: string;
+  createdAt: string;
+  paidAt?: string;
+}
+
+export interface FeatureFlags {
+  allowManualConsultations: boolean;
 }

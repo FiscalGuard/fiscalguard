@@ -1,12 +1,13 @@
-import { Activity, Building2, Database, ExternalLink, Newspaper, RefreshCw, Scale, ShieldCheck, Sparkles } from 'lucide-react';
+import { Activity, Building2, Database, ExternalLink, Fingerprint, Layers3, Newspaper, RefreshCw, Scale, ShieldCheck, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { api } from '../../services/api';
-import type { RegulatoryRadarSummary } from '../../types/api';
+import type { RegulatoryRadarSummary, RegulatoryTaxonomySummary } from '../../types/api';
 import { riskClass } from '../../utils/status';
 
 export function RegulatoryRadarPage() {
   const [data, setData] = useState<RegulatoryRadarSummary | null>(null);
+  const [taxonomy, setTaxonomy] = useState<RegulatoryTaxonomySummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -30,6 +31,9 @@ export function RegulatoryRadarPage() {
 
   useEffect(() => {
     loadRadar();
+    api<RegulatoryTaxonomySummary>('/api/regulatory-radar/taxonomy')
+      .then(setTaxonomy)
+      .catch(() => setTaxonomy(null));
   }, []);
 
   if (loading) {
@@ -86,6 +90,49 @@ export function RegulatoryRadarPage() {
           ))}
         </div>
       </section>
+
+      {taxonomy && (
+        <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 font-semibold text-fiscal-ink">
+                <Layers3 size={18} className="text-fiscal-blue" /> Mapa de cruzamento fiscal
+              </div>
+              <p className="mt-1 text-sm text-slate-500">
+                Taxonomia {taxonomy.version}: regras auditáveis que conectam publicações oficiais ao perfil de cada CNPJ.
+              </p>
+            </div>
+            <span className="rounded-md bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+              {taxonomy.segments.length} perfis ativos
+            </span>
+          </div>
+
+          <div className="mt-4 grid gap-3 lg:grid-cols-4">
+            {taxonomy.segments.slice(0, 4).map((segment) => (
+              <div key={segment.key} className="rounded-md border border-slate-100 bg-slate-50 p-4">
+                <div className="flex items-start gap-2">
+                  <Fingerprint size={17} className="mt-1 text-fiscal-blue" />
+                  <div>
+                    <div className="font-semibold text-fiscal-navy">{segment.name}</div>
+                    <p className="mt-1 text-sm leading-6 text-slate-600">{segment.businessValue}</p>
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {segment.regulatoryTerms.slice(0, 5).map((term) => (
+                    <span key={`${segment.key}-${term}`} className="rounded bg-white px-2 py-1 text-[11px] font-medium text-slate-500 ring-1 ring-slate-100">
+                      {term}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 rounded-md bg-blue-50 p-3 text-sm leading-6 text-fiscal-navy">
+            Para aumentar a precisão, cadastre segmento operacional, perfil fiscal e tags da empresa. O radar usa esses dados junto com regime, CNAE e termos da publicação para explicar a aderência.
+          </div>
+        </section>
+      )}
 
       <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center gap-2 font-semibold text-fiscal-ink">

@@ -1,6 +1,7 @@
-import { Bell, Building2, CreditCard, Gauge, LogOut, Newspaper, Settings, ShieldCheck, Users, ClipboardList } from 'lucide-react';
+import { Bell, Building2, CreditCard, DatabaseZap, Gauge, LogOut, Newspaper, Settings, ShieldCheck, Users } from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { clearSession, getSession } from '../services/session';
+import { api } from '../services/api';
 
 const items = [
   { to: '/app/dashboard', label: 'Dashboard', icon: Gauge },
@@ -8,14 +9,29 @@ const items = [
   // { to: '/app/pendencias', label: 'Pendencias', icon: ClipboardList },
   { to: '/app/alertas', label: 'Alertas', icon: Bell },
   { to: '/app/radar', label: 'Radar regulatório', icon: Newspaper },
-  { to: '/app/usuarios', label: 'Usuarios', icon: Users },
+  { to: '/app/fontes', label: 'Fontes oficiais', icon: DatabaseZap },
+  { to: '/app/usuarios', label: 'Usuários', icon: Users },
   { to: '/app/assinatura', label: 'Plano', icon: CreditCard },
-  { to: '/app/configuracoes', label: 'Configuracoes', icon: Settings }
+  { to: '/app/configuracoes', label: 'Configurações', icon: Settings }
 ];
 
 export function AppLayout() {
   const navigate = useNavigate();
   const session = getSession();
+
+  async function logout() {
+    try {
+      if (session?.refreshToken) {
+        await api('/api/auth/logout', {
+          method: 'POST',
+          body: JSON.stringify({ refreshToken: session.refreshToken })
+        });
+      }
+    } finally {
+      clearSession();
+      navigate('/login');
+    }
+  }
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -43,8 +59,8 @@ export function AppLayout() {
             Informações de caráter informativo. Consulte sempre os canais oficiais.
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-sm font-medium text-fiscal-ink">{session?.name ?? 'Usuario'}</span>
-            <button className="btn-secondary px-3" onClick={() => { clearSession(); navigate('/login'); }} title="Sair">
+            <span className="text-sm font-medium text-fiscal-ink">{session?.name ?? 'Usuário'}</span>
+            <button className="btn-secondary px-3" onClick={logout} title="Sair">
               <LogOut size={16} />
             </button>
           </div>

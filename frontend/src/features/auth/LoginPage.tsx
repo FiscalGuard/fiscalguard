@@ -79,7 +79,18 @@ export function AuthForm({ title, subtitle, cta, error, onSubmit, register }: { 
             {register && <LabeledField name="responsibleName" label="Responsável" placeholder="Nome do responsável" required />}
             {register && <LabeledField name="organizationName" label="Escritório" placeholder="Nome do escritório contábil" required />}
             <LabeledField name="email" label="E-mail corporativo" type="email" placeholder="fiscalguard@escritorio.com.br" icon={Mail} required />
-            <LabeledField name="password" label="Senha" type="password" placeholder={register ? 'Mínimo de 8 caracteres' : 'Digite sua senha'} icon={LockKeyhole} required minLength={8} />
+            <LabeledField
+              name="password"
+              label="Senha"
+              type="password"
+              placeholder={register ? 'Crie uma senha segura' : 'Digite sua senha'}
+              icon={LockKeyhole}
+              required
+              minLength={register ? 12 : undefined}
+              pattern={register ? '^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9]).+$' : undefined}
+              title={register ? 'Use ao menos 12 caracteres, com letras maiúsculas e minúsculas, número e símbolo.' : undefined}
+              hint={register ? 'Ao menos 12 caracteres, incluindo maiúscula, minúscula, número e símbolo.' : undefined}
+            />
             {register && <LabeledField name="phone" label="Telefone" placeholder="Opcional" />}
             {register && <LabeledField name="officeDocument" label="CPF ou CNPJ" placeholder="Documento do escritório" />}
             {register && (
@@ -117,7 +128,7 @@ function AuthBullet({ children }: { children: string }) {
   return <li className="flex items-center gap-3"><CheckCircle2 size={18} className="text-blue-200" />{children}</li>;
 }
 
-function LabeledField({ label, icon: Icon, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; icon?: LucideIcon }) {
+function LabeledField({ label, icon: Icon, hint, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; icon?: LucideIcon; hint?: string }) {
   return (
     <label className="block">
       <span className="text-sm font-semibold text-fiscal-ink">{label}</span>
@@ -125,6 +136,7 @@ function LabeledField({ label, icon: Icon, ...props }: InputHTMLAttributes<HTMLI
         <input className={`field py-3 shadow-[0_8px_20px_rgba(15,23,42,0.08)] ${Icon ? 'pr-10' : ''}`} {...props} />
         {Icon && <Icon size={18} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-500" />}
       </span>
+      {hint && <span className="mt-1 block text-xs leading-5 text-slate-500">{hint}</span>}
     </label>
   );
 }
