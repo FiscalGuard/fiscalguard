@@ -73,11 +73,6 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
-    using var scope = app.Services.CreateScope();
-    var db = scope.ServiceProvider.GetRequiredService<FiscalGuardDbContext>();
-    await BaselineEnsureCreatedDevelopmentDatabaseAsync(db);
-    await db.Database.MigrateAsync();
-    await scope.ServiceProvider.GetRequiredService<DevelopmentSeeder>().SeedAsync(CancellationToken.None);
 }
 
 app.UseForwardedHeaders(new ForwardedHeadersOptions
@@ -89,6 +84,16 @@ if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
 }
+if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:ApplyMigrations"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<FiscalGuardDbContext>();
+    if (app.Environment.IsDevelopment()) await BaselineEnsureCreatedDevelopmentDatabaseAsync(db);
+    await db.Database.MigrateAsync();
+    if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:SeedDemo")) await scope.ServiceProvider.GetRequiredService<DevelopmentSeeder>().SeedAsync(CancellationToken.None);
+}
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseRouting();
 app.UseCors();
 app.UseRateLimiter();
@@ -108,6 +113,7 @@ app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks
     Predicate = _ => true
 });
 app.MapControllers();
+app.MapFallbackToFile("{*path:nonfile}", "index.html");
 
 app.Run();
 

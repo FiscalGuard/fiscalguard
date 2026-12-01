@@ -17,7 +17,16 @@ public static class DependencyInjection
     public static IServiceCollection AddFiscalGuardInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddDbContext<FiscalGuardDbContext>(options =>
-            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
+            options.UseNpgsql(string.IsNullOrWhiteSpace(configuration["PGHOST"])
+                ? configuration.GetConnectionString("DefaultConnection")
+                : new Npgsql.NpgsqlConnectionStringBuilder
+                {
+                    Host = configuration["PGHOST"],
+                    Port = int.Parse(configuration["PGPORT"] ?? "5432"),
+                    Database = configuration["PGDATABASE"],
+                    Username = configuration["PGUSER"],
+                    Password = configuration["PGPASSWORD"]
+                }.ConnectionString));
 
         services.AddScoped<PasswordHasher>();
         services.AddScoped<TokenFactory>();

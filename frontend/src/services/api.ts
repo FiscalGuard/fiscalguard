@@ -1,7 +1,7 @@
 import { clearSession, getSession, setSession } from './session';
 import type { AuthResponse } from '../types/api';
 
-const baseUrl = import.meta.env.VITE_API_URL ?? 'https://localhost:7296';
+const baseUrl = import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? '' : 'https://localhost:7296');
 let refreshPromise: Promise<string | null> | null = null;
 
 async function refreshAccessToken(): Promise<string | null> {

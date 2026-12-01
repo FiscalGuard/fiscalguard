@@ -1,0 +1,73 @@
+name: Publicar FiscalGuard na Azure
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: fiscalguard-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Testar backend
+        run: dotnet test FiscalGuard.sln --configuration Release
+
+      - name: Compilar frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Preparar pacote Linux com runtime incluido
+        run: |
+          dotnet publish src/FiscalGuard.Api/FiscalGuard.Api.csproj -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -o publish
+          mkdir -p publish/wwwroot
+          cp -a frontend/dist/. publish/wwwroot/
+          chmod +x publish/FiscalGuard.Api
+          cd publish
+          zip -qr ../deploy.zip .
+
+      - name: Autenticar na Azure sem senha
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Publicar no App Service
+        run: >-
+          az webapp deploy
+          --resource-group fiscalguard-tcc
+          --name fiscalguard
+          --src-path deploy.zip
+          --type zip
+          --timeout 1200000
+
+      - name: Verificar API publicada
+        run: |
+          curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors --max-time 30 https://fiscalguard.azurewebsites.net/health
