@@ -1,7 +1,17 @@
-import { ArrowRight, BellRing, CheckCircle2, CircleDollarSign, Clock3, FileWarning, Radar, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { ArrowRight, BellRing, Check, CheckCircle2, CircleDollarSign, Clock3, FileWarning, Radar, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { api } from '../../services/api';
+import type { Plan } from '../../types/api';
 
 export function LandingPage() {
+  const [plans, setPlans] = useState<Plan[]>([]);
+
+  useEffect(() => {
+    void api<Plan[]>('/api/plans').then(setPlans).catch(() => setPlans([]));
+  }, []);
+
   return (
     <main className="min-h-screen bg-white text-fiscal-ink">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
@@ -16,6 +26,7 @@ export function LandingPage() {
           <a href="#problema" className="hover:text-fiscal-blue">Problema</a>
           <a href="#solucao" className="hover:text-fiscal-blue">Solução</a>
           <a href="#funcionalidades" className="hover:text-fiscal-blue">Funcionalidades</a>
+          <a href="#planos" className="hover:text-fiscal-blue">Planos</a>
           <a href="#demo" className="hover:text-fiscal-blue">Demo</a>
         </div>
         <div className="flex items-center gap-3">
@@ -145,6 +156,33 @@ export function LandingPage() {
           </div>
         </div>
       </section>
+
+      <section id="planos" className="px-6 py-20">
+        <div className="mx-auto max-w-6xl">
+          <div className="text-center">
+            <Pill>Modelo simples e previsível</Pill>
+            <h2 className="mt-5 text-3xl font-black text-fiscal-navy md:text-4xl">Preço acompanha o tamanho da carteira</h2>
+            <p className="mx-auto mt-3 max-w-2xl text-slate-600">Comece pequeno e amplie a cobertura conforme sua operação cresce. Sem cobrança por consulta ou surpresa no fim do mês.</p>
+          </div>
+          {plans.length > 0 ? <div className="mt-10 grid gap-5 md:grid-cols-3">
+            {plans.filter(plan => plan.code !== 'trial').map(plan => <article key={plan.code} className={`relative flex flex-col rounded-md border bg-white p-6 shadow-sm ${plan.code === 'professional' ? 'border-fiscal-blue ring-1 ring-blue-100' : 'border-slate-200'}`}>
+              {plan.code === 'professional' && <span className="absolute -top-3 left-5 rounded-md bg-fiscal-blue px-3 py-1 text-xs font-bold text-white">MAIS ESCOLHIDO</span>}
+              <h3 className="text-xl font-bold text-fiscal-navy">{plan.name}</h3>
+              <p className="mt-4 text-3xl font-black text-fiscal-navy">{plan.monthlyPrice == null ? 'Sob consulta' : formatPrice(plan.monthlyPrice)}{plan.monthlyPrice != null && <span className="text-sm font-medium text-slate-500">/mês</span>}</p>
+              <p className="mt-2 text-sm text-slate-600">Para {plan.code === 'free' ? 'conhecer o monitoramento' : plan.code === 'professional' ? 'escritórios em crescimento' : 'operações contábeis com carteira ampla'}.</p>
+              <ul className="mt-6 flex-1 space-y-3 text-sm text-slate-600">
+                <PricingFeature>{plan.cnpjLimit} CNPJs monitorados</PricingFeature>
+                <PricingFeature>{plan.userLimit} {plan.userLimit === 1 ? 'usuário' : 'usuários'}</PricingFeature>
+                <PricingFeature>Verificação automática a cada {formatPlanInterval(plan.monitoringIntervalMinutes)}</PricingFeature>
+                <PricingFeature>{plan.emailAlerts ? 'Alertas por e-mail' : 'Central de alertas'}</PricingFeature>
+                <PricingFeature>{plan.fullHistory ? 'Histórico e auditoria completos' : 'Histórico essencial'}</PricingFeature>
+              </ul>
+              <Link to="/cadastro" className={plan.code === 'professional' ? 'btn-primary mt-7 justify-center' : 'btn-secondary mt-7 justify-center'}>{plan.code === 'free' ? 'Começar grátis' : 'Testar por 14 dias'} <ArrowRight size={16} /></Link>
+            </article>)}
+          </div> : <p className="mt-8 text-center text-sm text-slate-500">Consulte os planos disponíveis ao criar sua conta.</p>}
+          <p className="mt-5 text-center text-xs text-slate-500">Valores mensais em reais. A avaliação dura 14 dias; a contratação é confirmada pelo Asaas. As condições finais são exibidas antes do pagamento.</p>
+        </div>
+      </section>
     </main>
   );
 }
@@ -194,4 +232,18 @@ function Feature({ title, text }: { title: string; text: string }) {
       <p className="mt-2 text-sm leading-6 text-slate-600">{text}</p>
     </div>
   );
+}
+
+function PricingFeature({ children }: { children: ReactNode }) {
+  return <li className="flex items-start gap-2"><Check size={16} className="mt-0.5 shrink-0 text-emerald-600" />{children}</li>;
+}
+
+function formatPrice(value: number) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
+}
+
+function formatPlanInterval(minutes: number) {
+  if (minutes % 1440 === 0) return minutes / 1440 === 1 ? '1 dia' : `${minutes / 1440} dias`;
+  if (minutes % 60 === 0) return minutes / 60 === 1 ? '1 hora' : `${minutes / 60} horas`;
+  return `${minutes} minutos`;
 }

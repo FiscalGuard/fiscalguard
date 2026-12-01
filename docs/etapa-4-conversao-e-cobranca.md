@@ -17,13 +17,13 @@ Asaas Checkout com recorrência mensal por cartão de crédito. O checkout é ho
 
 ## Configuração
 
-Não há preços definidos no repositório. Informe os valores aprovados pelo negócio e as credenciais como variáveis protegidas no ambiente:
+Os preços padrão de lançamento são R$ 149,00 para Profissional e R$ 499,00 para Escritório. Eles podem ser substituídos por configuração do ambiente. A proposta comercial e suas hipóteses estão documentadas em [Modelo de negócio](modelo-de-negocio-fiscalguard.md). Configure credenciais como variáveis protegidas:
 
 ```text
 Billing__Asaas__ApiKey=<chave da conta Asaas>
 Billing__Asaas__WebhookToken=<token aleatório forte, com pelo menos 32 caracteres>
-Billing__Asaas__PlanPrices__professional=<preço mensal em BRL, por exemplo 99.90>
-Billing__Asaas__PlanPrices__office=<preço mensal em BRL>
+Billing__Asaas__PlanPrices__professional=149.00
+Billing__Asaas__PlanPrices__office=499.00
 Billing__Asaas__ReturnUrl=https://<dominio-do-produto>/app/plano?pagamento=retorno
 Billing__Asaas__ApiBaseUrl=https://api.asaas.com/v3/
 Billing__Asaas__CheckoutBaseUrl=https://asaas.com/checkoutSession/show

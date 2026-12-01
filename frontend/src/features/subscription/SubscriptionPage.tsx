@@ -164,11 +164,10 @@ export function SubscriptionPage() {
               <Feature>{plan.fullHistory ? 'Histórico completo e auditoria' : 'Histórico essencial'}</Feature>
             </ul>
             {paid ? <button className={plan.code === 'professional' ? 'btn-primary mt-6 w-full justify-center' : 'btn-secondary mt-6 w-full justify-center'} disabled={current || !canCheckout || busyPlan === plan.code} onClick={() => void startCheckout(plan.code)}>
-              <CreditCard size={16} /> {busyPlan === plan.code ? 'Preparando checkout…' : current ? 'Plano contratado' : canCheckout ? 'Contratar plano' : 'Contratação indisponível'}
+              <CreditCard size={16} /> {busyPlan === plan.code ? 'Preparando checkout…' : current ? 'Plano contratado' : 'Assinar plano'}
             </button> : <button className="btn-secondary mt-6 w-full justify-center" disabled={current || plan.code === 'trial' || busyPlan === plan.code} onClick={() => void selectFreePlan(plan.code)}>
               {current ? 'Plano atual' : plan.code === 'trial' ? 'Avaliação inicial' : busyPlan === plan.code ? 'Atualizando…' : 'Usar plano gratuito'}
             </button>}
-            {paid && (!plan.monthlyPrice || !plan.checkoutConfigured) && <p className="mt-2 text-center text-xs leading-5 text-slate-500">{!plan.monthlyPrice ? 'Preço ainda não configurado.' : 'Integração de cobrança ainda não habilitada neste ambiente.'}</p>}
           </article>;
         })}
       </section>
