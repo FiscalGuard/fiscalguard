@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Security.Cryptography;
+using System.Text;
 using FiscalGuard.Application;
 using FiscalGuard.Domain;
 using Microsoft.Extensions.Logging;
@@ -26,7 +28,7 @@ public sealed class BrasilApiFiscalDataProvider(
                 ProviderName,
                 FiscalStatus.DataUnavailable,
                 false,
-                payload,
+                Fingerprint(payload),
                 "CNPJ nao encontrado na fonte publica.",
                 [
                     new(
@@ -47,7 +49,7 @@ public sealed class BrasilApiFiscalDataProvider(
                 ProviderName,
                 FiscalStatus.QueryError,
                 false,
-                payload,
+                Fingerprint(payload),
                 $"Fonte publica retornou HTTP {(int)response.StatusCode}.",
                 [
                     new(
@@ -62,14 +64,17 @@ public sealed class BrasilApiFiscalDataProvider(
         }
 
         var data = JsonSerializer.Deserialize<BrasilApiCnpjResponse>(payload, SerializerOptions);
-        if (data is null)
+        if (data is null
+            || !Cnpj.Normalize(data.Cnpj ?? string.Empty).Equals(normalized, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(data.RazaoSocial)
+            || string.IsNullOrWhiteSpace(data.DescricaoSituacaoCadastral))
         {
             return new FiscalConsultationResult(
                 ProviderName,
                 FiscalStatus.QueryError,
                 false,
-                payload,
-                "Resposta da fonte publica nao pode ser interpretada.",
+                Fingerprint(payload),
+                "Resposta da fonte publica sem os campos cadastrais essenciais ou divergente do CNPJ consultado.",
                 [
                     new(
                         "invalid-provider-payload",
@@ -91,7 +96,7 @@ public sealed class BrasilApiFiscalDataProvider(
             ProviderName,
             status,
             true,
-            payload,
+            Fingerprint(payload),
             null,
             findings,
             BuildSnapshot(data));
@@ -211,6 +216,9 @@ public sealed class BrasilApiFiscalDataProvider(
     private static string NormalizeKey(string value) =>
         new(value.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
+    private static string Fingerprint(string payload) =>
+        $"sha256:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)))}";
+
     private static DateOnly? ParseDate(string? value) =>
         DateOnly.TryParse(value, out var parsed) ? parsed : null;
 
@@ -226,6 +234,7 @@ public sealed class BrasilApiFiscalDataProvider(
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
 
     private sealed record BrasilApiCnpjResponse(
+        [property: JsonPropertyName("cnpj")] string? Cnpj,
         [property: JsonPropertyName("razao_social")] string? RazaoSocial,
         [property: JsonPropertyName("nome_fantasia")] string? NomeFantasia,
         [property: JsonPropertyName("descricao_situacao_cadastral")] string? DescricaoSituacaoCadastral,

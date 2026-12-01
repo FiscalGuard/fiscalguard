@@ -13,7 +13,8 @@ public sealed record CompanyRequest(
     string? ResponsibleName,
     string? Notes,
     string? Tags,
-    MonitoringFrequency MonitoringFrequency);
+    string? OperationalSegment,
+    string? FiscalProfile);
 
 public sealed record CompanySummary(
     Guid Id,
@@ -40,7 +41,8 @@ public sealed record CompanyDetails(
     string? ResponsibleName,
     string? Notes,
     string? Tags,
-    MonitoringFrequency MonitoringFrequency,
+    string? OperationalSegment,
+    string? FiscalProfile,
     FiscalStatus FiscalStatus,
     CompanyStatus Status,
     string? RegistrationStatus,

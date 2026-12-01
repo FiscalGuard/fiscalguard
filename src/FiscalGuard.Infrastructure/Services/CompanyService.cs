@@ -1,4 +1,5 @@
 using FiscalGuard.Application;
+using FiscalGuard.Application.Exceptions;
 using FiscalGuard.Domain;
 using Microsoft.EntityFrameworkCore;
 using System.Globalization;
@@ -41,7 +42,9 @@ public sealed class CompanyService(
                 x.FiscalStatus,
                 x.Status,
                 x.LastConsultedAt,
-                db.FiscalIssues.Count(i => i.CompanyId == x.Id && i.Status == IssueStatus.Open),
+                db.FiscalIssues.Count(i => i.OrganizationId == currentUser.OrganizationId
+                    && i.CompanyId == x.Id
+                    && (i.Status == IssueStatus.Open || i.Status == IssueStatus.InReview || i.Status == IssueStatus.Reopened)),
                 x.RiskScore,
                 x.RiskLevel))
             .Take(100)
@@ -53,7 +56,7 @@ public sealed class CompanyService(
         var cnpj = Cnpj.Normalize(request.Cnpj);
         if (!Cnpj.IsValid(cnpj))
         {
-            throw new InvalidOperationException("CNPJ invalido.");
+            throw new BusinessRuleException("Informe um CNPJ válido.");
         }
 
         await planLimits.EnsureCanAddCompanyAsync(currentUser.OrganizationId, cancellationToken);
@@ -63,7 +66,7 @@ public sealed class CompanyService(
 
         if (duplicated)
         {
-            throw new InvalidOperationException("CNPJ ja cadastrado nesta organizacao.");
+            throw new ResourceConflictException("Este CNPJ já está cadastrado nesta carteira.");
         }
 
         var customer = new Customer
@@ -90,7 +93,8 @@ public sealed class CompanyService(
             ResponsibleName = request.ResponsibleName,
             Notes = request.Notes,
             Tags = request.Tags,
-            MonitoringFrequency = request.MonitoringFrequency,
+            OperationalSegment = request.OperationalSegment,
+            FiscalProfile = request.FiscalProfile,
             NextConsultationAt = DateTimeOffset.UtcNow
         };
 
@@ -113,22 +117,26 @@ public sealed class CompanyService(
     {
         using var reader = new StreamReader(stream);
         var content = await reader.ReadToEndAsync(cancellationToken);
-        var rows = content.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var rows = ParseCsv(content);
         var results = new List<CompanyImportRowResult>();
         var imported = 0;
         var duplicated = 0;
         var invalid = 0;
 
-        if (rows.Length == 0)
+        if (rows.Count == 0)
         {
             return new CompanyImportResult(0, 0, 0, 0, []);
         }
 
         var startIndex = LooksLikeHeader(rows[0]) ? 1 : 0;
-        for (var index = startIndex; index < rows.Length; index++)
+        if (rows.Count - startIndex > 1000)
+        {
+            throw new BusinessRuleException("A importação está limitada a 1.000 empresas por arquivo.");
+        }
+        for (var index = startIndex; index < rows.Count; index++)
         {
             var rowNumber = index + 1;
-            var columns = SplitCsvRow(rows[index]);
+            var columns = rows[index];
             var cnpj = Cnpj.Normalize(GetColumn(columns, 0));
             if (!Cnpj.IsValid(cnpj))
             {
@@ -179,13 +187,12 @@ public sealed class CompanyService(
                 LegalName = legalName,
                 TradeName = tradeName,
                 Cnpj = cnpj,
-                TaxRegime = TaxRegime.SimplesNacional,
+                TaxRegime = TaxRegime.Unknown,
                 Email = email,
                 ResponsibleName = responsible,
                 Tags = tags,
-                MonitoringFrequency = MonitoringFrequency.Weekly,
                 NextConsultationAt = DateTimeOffset.UtcNow,
-                RiskScore = 15,
+                RiskScore = 0,
                 RiskLevel = "Nao avaliado",
                 RiskSummary = "Empresa importada e aguardando primeira consulta fiscal."
             };
@@ -206,7 +213,7 @@ public sealed class CompanyService(
             results.Add(new CompanyImportRowResult(rowNumber, cnpj, "importado", "Empresa importada com sucesso.", company.Id));
         }
 
-        return new CompanyImportResult(rows.Length - startIndex, imported, duplicated, invalid, results);
+        return new CompanyImportResult(rows.Count - startIndex, imported, duplicated, invalid, results);
     }
 
     public async Task<CompanyDetails> GetAsync(Guid id, CancellationToken cancellationToken)
@@ -221,7 +228,7 @@ public sealed class CompanyService(
         var cnpj = Cnpj.Normalize(request.Cnpj);
         if (!Cnpj.IsValid(cnpj))
         {
-            throw new InvalidOperationException("CNPJ invalido.");
+            throw new BusinessRuleException("Informe um CNPJ válido.");
         }
 
         var duplicated = await db.Companies.AnyAsync(
@@ -229,7 +236,7 @@ public sealed class CompanyService(
             cancellationToken);
         if (duplicated)
         {
-            throw new InvalidOperationException("CNPJ ja cadastrado nesta organizacao.");
+            throw new ResourceConflictException("Este CNPJ já está cadastrado nesta carteira.");
         }
 
         company.LegalName = request.LegalName;
@@ -242,7 +249,8 @@ public sealed class CompanyService(
         company.ResponsibleName = request.ResponsibleName;
         company.Notes = request.Notes;
         company.Tags = request.Tags;
-        company.MonitoringFrequency = request.MonitoringFrequency;
+        company.OperationalSegment = request.OperationalSegment;
+        company.FiscalProfile = request.FiscalProfile;
 
         if (company.Customer is not null)
         {
@@ -398,7 +406,13 @@ public sealed class CompanyService(
                 x.Status,
                 x.DetectedAt,
                 x.Recommendation,
-                x.EvidenceType))
+                x.EvidenceType,
+                x.AssignedToUserId,
+                db.OrganizationUsers.Where(member => member.OrganizationId == currentUser.OrganizationId && member.UserId == x.AssignedToUserId)
+                    .Select(member => member.User!.Name).FirstOrDefault(),
+                x.DueAt,
+                x.Decision,
+                x.Notes))
             .ToListAsync(cancellationToken);
     }
 
@@ -412,7 +426,7 @@ public sealed class CompanyService(
         var openIssues = await db.FiscalIssues.CountAsync(
             x => x.OrganizationId == currentUser.OrganizationId
                 && x.CompanyId == company.Id
-                && x.Status == IssueStatus.Open,
+                && (x.Status == IssueStatus.Open || x.Status == IssueStatus.InReview || x.Status == IssueStatus.Reopened),
             cancellationToken);
 
         return new CompanyDetails(
@@ -428,7 +442,8 @@ public sealed class CompanyService(
             company.ResponsibleName,
             company.Notes,
             company.Tags,
-            company.MonitoringFrequency,
+            company.OperationalSegment,
+            company.FiscalProfile,
             company.FiscalStatus,
             company.Status,
             company.RegistrationStatus,
@@ -461,16 +476,111 @@ public sealed class CompanyService(
             company.RiskScore,
             company.RiskLevel);
 
-    private static bool LooksLikeHeader(string row)
+    private static bool LooksLikeHeader(IReadOnlyList<string> row)
     {
-        var first = GetColumn(SplitCsvRow(row), 0);
+        var first = GetColumn(row, 0);
         return first.Contains("cnpj", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static IReadOnlyList<string> SplitCsvRow(string row)
+    private static List<List<string>> ParseCsv(string content)
     {
-        var separator = row.Count(x => x == ';') > row.Count(x => x == ',') ? ';' : ',';
-        return row.Split(separator).Select(x => x.Trim().Trim('"')).ToList();
+        var separator = DetectCsvSeparator(content);
+        var rows = new List<List<string>>();
+        var fields = new List<string>();
+        var field = new System.Text.StringBuilder();
+        var insideQuotes = false;
+
+        for (var index = 0; index < content.Length; index++)
+        {
+            var character = content[index];
+            if (character == '"')
+            {
+                if (insideQuotes && index + 1 < content.Length && content[index + 1] == '"')
+                {
+                    field.Append('"');
+                    index++;
+                }
+                else
+                {
+                    insideQuotes = !insideQuotes;
+                }
+                continue;
+            }
+
+            if (!insideQuotes && character == separator)
+            {
+                fields.Add(field.ToString().Trim());
+                field.Clear();
+                continue;
+            }
+
+            if (!insideQuotes && character is '\r' or '\n')
+            {
+                if (character == '\r' && index + 1 < content.Length && content[index + 1] == '\n')
+                {
+                    index++;
+                }
+                fields.Add(field.ToString().Trim());
+                field.Clear();
+                if (fields.Any(value => !string.IsNullOrWhiteSpace(value)))
+                {
+                    rows.Add(fields);
+                }
+                fields = [];
+                continue;
+            }
+
+            field.Append(character);
+        }
+
+        if (insideQuotes)
+        {
+            throw new BusinessRuleException("O CSV contém um campo entre aspas sem fechamento.");
+        }
+
+        fields.Add(field.ToString().Trim());
+        if (fields.Any(value => !string.IsNullOrWhiteSpace(value)))
+        {
+            rows.Add(fields);
+        }
+
+        return rows;
+    }
+
+    private static char DetectCsvSeparator(string content)
+    {
+        var commas = 0;
+        var semicolons = 0;
+        var insideQuotes = false;
+        for (var index = 0; index < content.Length; index++)
+        {
+            var character = content[index];
+            if (character == '"')
+            {
+                if (insideQuotes && index + 1 < content.Length && content[index + 1] == '"')
+                {
+                    index++;
+                }
+                else
+                {
+                    insideQuotes = !insideQuotes;
+                }
+            }
+            else if (!insideQuotes && character is '\r' or '\n')
+            {
+                break;
+            }
+            else if (!insideQuotes && character == ',')
+            {
+                commas++;
+            }
+            else if (!insideQuotes && character == ';')
+            {
+                semicolons++;
+            }
+        }
+
+        return semicolons > commas ? ';' : ',';
     }
 
     private static string GetColumn(IReadOnlyList<string> columns, int index) =>

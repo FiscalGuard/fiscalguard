@@ -15,7 +15,8 @@ public sealed class Company : Entity, IOrganizationScoped
     public string? ResponsibleName { get; set; }
     public string? Notes { get; set; }
     public string? Tags { get; set; }
-    public MonitoringFrequency MonitoringFrequency { get; set; } = MonitoringFrequency.Weekly;
+    public string? OperationalSegment { get; set; }
+    public string? FiscalProfile { get; set; }
     public CompanyStatus Status { get; set; } = CompanyStatus.Active;
     public FiscalStatus FiscalStatus { get; set; } = FiscalStatus.NotConsulted;
     public string? RegistrationStatus { get; set; }
@@ -28,6 +29,7 @@ public sealed class Company : Entity, IOrganizationScoped
     public bool? IsSimplesOption { get; set; }
     public bool? IsMeiOption { get; set; }
     public int RiskScore { get; set; }
+    public long ConcurrencyVersion { get; set; } = 1;
     public string RiskLevel { get; set; } = "Nao avaliado";
     public string? RiskSummary { get; set; }
     public DateTimeOffset? LastConsultedAt { get; set; }

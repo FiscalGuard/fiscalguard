@@ -1,4 +1,5 @@
 using FiscalGuard.Application;
+using FiscalGuard.Application.Exceptions;
 using FiscalGuard.Domain;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -10,7 +11,10 @@ namespace FiscalGuard.Api.Controllers;
 [Route("api/companies")]
 public sealed class CompaniesController(
     ICompanyService companyService,
-    IFiscalMonitoringService fiscalMonitoringService) : ControllerBase
+    IFiscalMonitoringService fiscalMonitoringService,
+    IAuditService auditService,
+    IAuditReportService auditReportService,
+    IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
     public Task<IReadOnlyList<CompanySummary>> List(
@@ -23,6 +27,28 @@ public sealed class CompaniesController(
     public Task<CompanyDetails> Get(Guid id, CancellationToken cancellationToken) =>
         companyService.GetAsync(id, cancellationToken);
 
+    [HttpGet("{id:guid}/audit")]
+    public async Task<ActionResult<CompanyAuditDto>> GetAudit(Guid id, CancellationToken cancellationToken)
+    {
+        var audit = await auditService.GetCompanyAsync(id, cancellationToken);
+        return audit is null ? NotFound() : Ok(audit);
+    }
+
+    [HttpGet("{id:guid}/audit/report")]
+    public async Task<IActionResult> DownloadAuditReport(Guid id, CancellationToken cancellationToken)
+    {
+        var audit = await auditService.GetCompanyAsync(id, cancellationToken);
+        if (audit is null)
+        {
+            return NotFound();
+        }
+
+        var pdf = await auditReportService.GenerateCompanyReportAsync(id, cancellationToken);
+        var safeName = string.Concat(audit.LegalName.Select(character =>
+            char.IsLetterOrDigit(character) ? character : '-')).Trim('-');
+        return File(pdf, "application/pdf", $"auditoria-fiscal-{safeName}-{audit.Cnpj}.pdf");
+    }
+
     [HttpPost]
     [Authorize(Roles = $"{nameof(UserRole.Owner)},{nameof(UserRole.Administrator)},{nameof(UserRole.Accountant)},{nameof(UserRole.Assistant)}")]
     public Task<CompanySummary> Create(CompanyRequest request, CancellationToken cancellationToken) =>
@@ -30,12 +56,18 @@ public sealed class CompaniesController(
 
     [HttpPost("import")]
     [Consumes("multipart/form-data")]
+    [RequestSizeLimit(5 * 1024 * 1024)]
     [Authorize(Roles = $"{nameof(UserRole.Owner)},{nameof(UserRole.Administrator)},{nameof(UserRole.Accountant)},{nameof(UserRole.Assistant)}")]
     public async Task<CompanyImportResult> Import(IFormFile file, CancellationToken cancellationToken)
     {
         if (file.Length == 0)
         {
-            throw new InvalidOperationException("Arquivo CSV vazio.");
+            throw new BusinessRuleException("O arquivo CSV está vazio.");
+        }
+
+        if (file.Length > 5 * 1024 * 1024)
+        {
+            throw new BusinessRuleException("O arquivo CSV não pode ultrapassar 5 MB.");
         }
 
         await using var stream = file.OpenReadStream();
@@ -62,8 +94,19 @@ public sealed class CompaniesController(
 
     [HttpPost("{id:guid}/consultations")]
     [Authorize(Roles = $"{nameof(UserRole.Owner)},{nameof(UserRole.Administrator)},{nameof(UserRole.Accountant)}")]
-    public Task<FiscalConsultationResult> Consult(Guid id, CancellationToken cancellationToken) =>
-        fiscalMonitoringService.ConsultCompanyAsync(id, cancellationToken);
+    public async Task<ActionResult<FiscalConsultationResult>> Consult(Guid id, CancellationToken cancellationToken)
+    {
+        if (!bool.TryParse(configuration["Monitoring:AllowManualConsultations"], out var allowed) || !allowed)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Title = "A consulta manual está desativada neste ambiente. As verificações automáticas continuam ativas conforme o plano.",
+                Status = StatusCodes.Status403Forbidden
+            });
+        }
+
+        return Ok(await fiscalMonitoringService.ConsultCompanyAsync(id, cancellationToken));
+    }
 
     [HttpGet("{id:guid}/consultations")]
     public Task<IReadOnlyList<FiscalConsultationDto>> ListConsultations(Guid id, CancellationToken cancellationToken) =>
