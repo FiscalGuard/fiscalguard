@@ -1,4 +1,5 @@
 using FiscalGuard.Domain;
+using FiscalGuard.Application.Exceptions;
 using FiscalGuard.Infrastructure;
 using FiscalGuard.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +26,6 @@ public sealed class PlanLimitServiceTests
 
         var service = new PlanLimitService(db);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.EnsureCanAddCompanyAsync(organizationId, CancellationToken.None));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => service.EnsureCanAddCompanyAsync(organizationId, CancellationToken.None));
     }
 }

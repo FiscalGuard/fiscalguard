@@ -1,4 +1,5 @@
 using FiscalGuard.Application;
+using FiscalGuard.Application.Exceptions;
 using FiscalGuard.Domain;
 using FiscalGuard.Infrastructure;
 using FiscalGuard.Infrastructure.Services;
@@ -37,7 +38,7 @@ public sealed class UserServiceTests
 
         var service = new UserService(db, new TestCurrentUserContext(organizationId, owner.Id), tokenFactory: null!);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BusinessRuleException>(() =>
             service.UpdateStatusAsync(owner.Id, new UpdateUserStatusRequest(false), CancellationToken.None));
     }
 
