@@ -7,18 +7,42 @@ public sealed class DevelopmentSeeder(FiscalGuardDbContext db, PasswordHasher ha
 {
     public async Task SeedAsync(CancellationToken cancellationToken)
     {
-        if (await db.Organizations.AnyAsync(cancellationToken))
+        if (await db.Organizations.AnyAsync(x => x.Name == "Contabilidade Guard Demo", cancellationToken))
         {
             await UpdateExistingDemoDataAsync(cancellationToken);
             return;
         }
 
         var trial = await db.Plans.SingleAsync(x => x.Code == "trial", cancellationToken);
-        var organization = new Organization { Name = "Contabilidade Guard Demo", Document = "11222333000181", Phone = "(11) 4002-8922" };
-        var owner = new AppUser { Name = "Rayssa Demo", Email = "demo@fiscalguard.local", PasswordHash = hasher.Hash("Demo@12345") };
+        var organization = new Organization
+        {
+            Name = "Contabilidade Guard Demo",
+            Document = "11222333000181",
+            Phone = "(11) 4002-8922"
+        };
+        var owner = await db.Users.SingleOrDefaultAsync(x => x.Email == "demo@fiscalguard.local", cancellationToken)
+            ?? new AppUser { Name = "Rayssa Demo", Email = "demo@fiscalguard.local", PasswordHash = hasher.Hash("Demo@12345") };
+        owner.IsActive = true;
+        owner.PasswordHash = hasher.Hash("Demo@12345");
         db.Organizations.Add(organization);
-        db.Users.Add(owner);
-        db.OrganizationUsers.Add(new OrganizationUser { Organization = organization, User = owner, Role = UserRole.Owner });
+        if (db.Entry(owner).State == EntityState.Detached)
+        {
+            db.Users.Add(owner);
+        }
+
+        var membership = await db.OrganizationUsers.SingleOrDefaultAsync(
+            x => x.OrganizationId == organization.Id && x.UserId == owner.Id,
+            cancellationToken);
+        if (membership is null)
+        {
+            db.OrganizationUsers.Add(new OrganizationUser { Organization = organization, User = owner, Role = UserRole.Owner, IsActive = true });
+        }
+        else
+        {
+            membership.IsActive = true;
+            membership.Role = UserRole.Owner;
+        }
+
         db.Subscriptions.Add(new Subscription { OrganizationId = organization.Id, Plan = trial, Status = SubscriptionStatus.Trial, TrialEndsAt = DateTimeOffset.UtcNow.AddDays(14) });
         db.SubscriptionUsage.Add(new SubscriptionUsage { OrganizationId = organization.Id, ActiveUsersCount = 1 });
 
@@ -127,6 +151,60 @@ public sealed class DevelopmentSeeder(FiscalGuardDbContext db, PasswordHasher ha
         if (organization is null)
         {
             return;
+        }
+
+        var owner = await db.Users.SingleOrDefaultAsync(x => x.Email == "demo@fiscalguard.local", cancellationToken);
+        if (owner is null)
+        {
+            owner = new AppUser
+            {
+                Name = "Rayssa Demo",
+                Email = "demo@fiscalguard.local",
+                PasswordHash = hasher.Hash("Demo@12345"),
+                IsActive = true
+            };
+            db.Users.Add(owner);
+        }
+        else
+        {
+            owner.IsActive = true;
+            owner.PasswordHash = hasher.Hash("Demo@12345");
+        }
+
+        var membership = await db.OrganizationUsers.SingleOrDefaultAsync(
+            x => x.OrganizationId == organization.Id && x.UserId == owner.Id,
+            cancellationToken);
+        if (membership is null)
+        {
+            db.OrganizationUsers.Add(new OrganizationUser
+            {
+                OrganizationId = organization.Id,
+                User = owner,
+                Role = UserRole.Owner,
+                IsActive = true
+            });
+        }
+        else
+        {
+            membership.IsActive = true;
+            membership.Role = UserRole.Owner;
+        }
+
+        if (!await db.Subscriptions.AnyAsync(x => x.OrganizationId == organization.Id, cancellationToken))
+        {
+            var trial = await db.Plans.SingleAsync(x => x.Code == "trial", cancellationToken);
+            db.Subscriptions.Add(new Subscription
+            {
+                OrganizationId = organization.Id,
+                Plan = trial,
+                Status = SubscriptionStatus.Trial,
+                TrialEndsAt = DateTimeOffset.UtcNow.AddDays(trial.TrialDays)
+            });
+        }
+
+        if (!await db.SubscriptionUsage.AnyAsync(x => x.OrganizationId == organization.Id, cancellationToken))
+        {
+            db.SubscriptionUsage.Add(new SubscriptionUsage { OrganizationId = organization.Id, ActiveUsersCount = 1 });
         }
 
         var companies = await db.Companies

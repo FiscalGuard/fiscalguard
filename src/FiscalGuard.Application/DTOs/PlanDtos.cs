@@ -6,5 +6,8 @@ public sealed record PlanDto(
     int CnpjLimit,
     int UserLimit,
     bool AutomatedMonitoring,
+    int MonitoringIntervalMinutes,
     bool EmailAlerts,
-    bool FullHistory);
+    bool FullHistory,
+    decimal? MonthlyPrice,
+    bool CheckoutConfigured);

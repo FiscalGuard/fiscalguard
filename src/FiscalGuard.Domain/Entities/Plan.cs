@@ -8,6 +8,7 @@ public sealed class Plan : Entity
     public int UserLimit { get; set; }
     public int TrialDays { get; set; }
     public bool AutomatedMonitoring { get; set; }
+    public int MonitoringIntervalMinutes { get; set; }
     public bool EmailAlerts { get; set; }
     public bool FullHistory { get; set; }
 }

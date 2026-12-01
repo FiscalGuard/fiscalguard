@@ -1,4 +1,5 @@
 using FiscalGuard.Application;
+using FiscalGuard.Application.Exceptions;
 using FiscalGuard.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,9 +13,10 @@ public sealed class PlanLimitService(FiscalGuardDbContext db) : IPlanLimitServic
             .Include(x => x.Plan)
             .SingleAsync(x => x.OrganizationId == organizationId, cancellationToken);
 
-        if (subscription.Status == SubscriptionStatus.Blocked || subscription.TrialEndsAt < DateTimeOffset.UtcNow)
+        if (subscription.Status is SubscriptionStatus.Blocked or SubscriptionStatus.PastDue or SubscriptionStatus.Canceled ||
+            subscription.TrialEndsAt < DateTimeOffset.UtcNow)
         {
-            throw new InvalidOperationException("Assinatura bloqueada ou trial encerrado.");
+            throw new BusinessRuleException("A assinatura está bloqueada ou o período de avaliação terminou.");
         }
 
         var activeCompanies = await db.Companies.CountAsync(
@@ -23,7 +25,7 @@ public sealed class PlanLimitService(FiscalGuardDbContext db) : IPlanLimitServic
 
         if (activeCompanies >= subscription.Plan!.CnpjLimit)
         {
-            throw new InvalidOperationException("Limite de CNPJs do plano atingido.");
+            throw new BusinessRuleException("O limite de CNPJs do plano foi atingido.");
         }
     }
 }

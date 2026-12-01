@@ -2,6 +2,7 @@ using FiscalGuard.Application;
 using FiscalGuard.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using Quartz;
 
 namespace FiscalGuard.Infrastructure.Jobs;
@@ -10,11 +11,39 @@ namespace FiscalGuard.Infrastructure.Jobs;
 public sealed class FiscalMonitoringJob(
     FiscalGuardDbContext db,
     IFiscalMonitoringProcessor processor,
-    ILogger<FiscalMonitoringJob> logger) : IJob
+    ILogger<FiscalMonitoringJob> logger,
+    IConfiguration configuration) : IJob
 {
+    private const long LockKey = 748291036;
+
     public async Task Execute(IJobExecutionContext context)
     {
+        await using var distributedLock = await PostgresAdvisoryLock.TryAcquireAsync(
+            db,
+            LockKey,
+            context.CancellationToken);
+        if (distributedLock is null)
+        {
+            logger.LogDebug("Fiscal monitoring is already running on another instance.");
+            return;
+        }
+
         var startedAt = DateTimeOffset.UtcNow;
+        var graceDays = int.TryParse(configuration["Billing:PastDueGraceDays"], out var configuredGraceDays)
+            ? Math.Clamp(configuredGraceDays, 0, 30)
+            : 5;
+        var staleProcessingCount = await db.Companies
+            .Where(x => x.Status == CompanyStatus.Active
+                && x.FiscalStatus == FiscalStatus.Processing
+                && x.UpdatedAt <= startedAt.AddMinutes(-20))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(x => x.FiscalStatus, FiscalStatus.QueryError)
+                .SetProperty(x => x.NextConsultationAt, startedAt), context.CancellationToken);
+        if (staleProcessingCount > 0)
+        {
+            logger.LogWarning("Recovered {Count} fiscal consultations left in processing state.", staleProcessingCount);
+        }
+
         var dueCompanies = await db.Companies
             .AsNoTracking()
             .Where(x =>
@@ -25,7 +54,14 @@ public sealed class FiscalMonitoringJob(
                 db.Subscriptions.Any(subscription =>
                     subscription.OrganizationId == x.OrganizationId &&
                     subscription.Plan != null &&
-                    subscription.Plan.AutomatedMonitoring))
+                    subscription.Plan.AutomatedMonitoring &&
+                    (subscription.Status == SubscriptionStatus.Active
+                        || subscription.Status == SubscriptionStatus.Free
+                        || (subscription.Status == SubscriptionStatus.Trial
+                            && (subscription.TrialEndsAt == null || subscription.TrialEndsAt > startedAt))
+                        || (subscription.Status == SubscriptionStatus.PastDue
+                            && subscription.PastDueSince != null
+                            && subscription.PastDueSince > startedAt.AddDays(-graceDays)))))
             .OrderBy(x => x.NextConsultationAt)
             .Select(x => new DueCompany(x.OrganizationId, x.Id))
             .Take(50)
