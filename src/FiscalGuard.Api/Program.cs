@@ -30,14 +30,20 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
-    using var scope = app.Services.CreateScope();
-    var db = scope.ServiceProvider.GetRequiredService<FiscalGuardDbContext>();
-    await BaselineEnsureCreatedDevelopmentDatabaseAsync(db);
-    await db.Database.MigrateAsync();
-    await scope.ServiceProvider.GetRequiredService<DevelopmentSeeder>().SeedAsync(CancellationToken.None);
 }
 
-app.UseHttpsRedirection();
+if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:ApplyMigrations"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<FiscalGuardDbContext>();
+    if (app.Environment.IsDevelopment()) await BaselineEnsureCreatedDevelopmentDatabaseAsync(db);
+    await db.Database.MigrateAsync();
+    if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:SeedDemo")) await scope.ServiceProvider.GetRequiredService<DevelopmentSeeder>().SeedAsync(CancellationToken.None);
+}
+
+if (app.Environment.IsDevelopment()) app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -46,6 +52,7 @@ app.MapHealthChecks("/health");
 app.MapHealthChecks("/health/live");
 app.MapHealthChecks("/health/ready");
 app.MapControllers();
+app.MapFallbackToFile("{*path:nonfile}", "index.html");
 
 app.Run();
 

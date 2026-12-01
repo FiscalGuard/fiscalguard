@@ -1,6 +1,6 @@
 import { getSession } from './session';
 
-const baseUrl = import.meta.env.VITE_API_URL ?? 'https://localhost:7296';
+const baseUrl = import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? '' : 'https://localhost:7296');
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const session = getSession();
