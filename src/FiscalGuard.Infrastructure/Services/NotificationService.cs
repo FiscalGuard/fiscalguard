@@ -1,14 +1,11 @@
 using FiscalGuard.Application;
 using FiscalGuard.Domain;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace FiscalGuard.Infrastructure.Services;
 
 public sealed class NotificationService(
-    FiscalGuardDbContext db,
-    IEmailService emailService,
-    ILogger<NotificationService> logger) : INotificationService
+    FiscalGuardDbContext db) : INotificationService
 {
     public async Task CreateForAlertAsync(Alert alert, CancellationToken cancellationToken)
     {
@@ -38,23 +35,7 @@ public sealed class NotificationService(
 
         foreach (var recipient in recipients)
         {
-            var notification = AddNotification(alert, recipient, NotificationChannel.Email, NotificationStatus.Pending);
-            try
-            {
-                await emailService.SendAsync(recipient, alert.Title, alert.Message, cancellationToken);
-                notification.Status = NotificationStatus.Sent;
-                notification.SentAt = DateTimeOffset.UtcNow;
-            }
-            catch (Exception ex)
-            {
-                notification.Status = NotificationStatus.Failed;
-                notification.Error = ex.Message;
-                logger.LogWarning(ex, "Failed to send alert email to {Recipient}", recipient);
-            }
-            finally
-            {
-                notification.Attempts++;
-            }
+            AddNotification(alert, recipient, NotificationChannel.Email, NotificationStatus.Pending);
         }
     }
 

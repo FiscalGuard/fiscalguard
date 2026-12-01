@@ -22,6 +22,63 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("FiscalGuard.Domain.BillingCheckoutAttempt", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("Amount").HasColumnType("numeric");
+                    b.Property<string>("CheckoutUrl").HasColumnType("text");
+                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ExternalReference").IsRequired().HasColumnType("text");
+                    b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+                    b.Property<DateTimeOffset?>("PaidAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("PlanId").HasColumnType("uuid");
+                    b.Property<string>("ProviderCheckoutId").HasColumnType("text");
+                    b.Property<string>("ProviderCustomerId").HasColumnType("text");
+                    b.Property<string>("ProviderSubscriptionId").HasColumnType("text");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTimeOffset>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.HasKey("Id");
+                    b.HasIndex("OrganizationId", "CreatedAt");
+                    b.HasIndex("ExternalReference").IsUnique();
+                    b.HasIndex("ProviderCheckoutId").IsUnique();
+                    b.HasIndex("ProviderCustomerId");
+                    b.ToTable("BillingCheckoutAttempts");
+                });
+
+            modelBuilder.Entity("FiscalGuard.Domain.BillingPayment", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("Amount").HasColumnType("numeric");
+                    b.Property<string>("BankSlipUrl").HasColumnType("text");
+                    b.Property<string>("BillingType").HasColumnType("text");
+                    b.Property<DateOnly?>("DueDate").HasColumnType("date");
+                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("InvoiceUrl").HasColumnType("text");
+                    b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+                    b.Property<DateTimeOffset?>("ProviderCreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ProviderPaymentId").IsRequired().HasColumnType("text");
+                    b.Property<string>("ProviderSubscriptionId").HasColumnType("text");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTimeOffset>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.HasKey("Id");
+                    b.HasIndex("OrganizationId", "DueDate");
+                    b.HasIndex("ProviderPaymentId").IsUnique();
+                    b.ToTable("BillingPayments");
+                });
+
+            modelBuilder.Entity("FiscalGuard.Domain.BillingWebhookEvent", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("EventType").IsRequired().HasColumnType("text");
+                    b.Property<string>("ProviderEventId").IsRequired().HasColumnType("text");
+                    b.Property<DateTimeOffset>("ProcessedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.HasKey("Id");
+                    b.HasIndex("ProviderEventId").IsUnique();
+                    b.ToTable("BillingWebhookEvents");
+                });
+
             modelBuilder.Entity("FiscalGuard.Domain.Alert", b =>
                 {
                     b.Property<Guid>("Id")
@@ -157,6 +214,10 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         .HasMaxLength(14)
                         .HasColumnType("character varying(14)");
 
+                    b.Property<long>("ConcurrencyVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -165,6 +226,10 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("Email")
                         .HasColumnType("text");
+
+                    b.Property<string>("FiscalProfile")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
 
                     b.Property<int>("FiscalStatus")
                         .HasColumnType("integer");
@@ -188,14 +253,15 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<string>("MainCnaeDescription")
                         .HasColumnType("text");
 
-                    b.Property<int>("MonitoringFrequency")
-                        .HasColumnType("integer");
-
                     b.Property<DateTimeOffset?>("NextConsultationAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Notes")
                         .HasColumnType("text");
+
+                    b.Property<string>("OperationalSegment")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
 
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
@@ -408,6 +474,12 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("AssignedToUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Decision")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("DueAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
 
@@ -472,6 +544,8 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "Status");
 
+                    b.HasIndex("OrganizationId", "DueAt");
+
                     b.ToTable("FiscalIssues");
                 });
 
@@ -484,8 +558,24 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ActorUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<Guid>("FiscalIssueId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("NewDueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("NewAssigneeUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("NewDecision")
+                        .HasColumnType("text");
 
                     b.Property<int>("NewStatus")
                         .HasColumnType("integer");
@@ -495,6 +585,15 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("PreviousDueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("PreviousAssigneeUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PreviousDecision")
+                        .HasColumnType("text");
 
                     b.Property<int>("PreviousStatus")
                         .HasColumnType("integer");
@@ -644,6 +743,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("BillingCustomerId")
+                        .HasColumnType("text");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(180)
@@ -719,6 +821,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<bool>("FullHistory")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("MonitoringIntervalMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -737,18 +842,22 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.HasIndex("Code")
                         .IsUnique();
 
-                    b.ToTable("Plans");
+                    b.ToTable("Plans", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Plans_MonitoringIntervalMinutes", "\"MonitoringIntervalMinutes\" > 0");
+                        });
 
                     b.HasData(
                         new
                         {
                             Id = new Guid("10000000-0000-0000-0000-000000000001"),
-                            AutomatedMonitoring = false,
+                            AutomatedMonitoring = true,
                             CnpjLimit = 5,
                             Code = "trial",
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7361), new TimeSpan(0, 0, 0, 0, 0)),
                             EmailAlerts = false,
                             FullHistory = false,
+                            MonitoringIntervalMinutes = 1440,
                             Name = "Trial",
                             TrialDays = 14,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7368), new TimeSpan(0, 0, 0, 0, 0)),
@@ -757,12 +866,13 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         new
                         {
                             Id = new Guid("10000000-0000-0000-0000-000000000002"),
-                            AutomatedMonitoring = false,
+                            AutomatedMonitoring = true,
                             CnpjLimit = 2,
                             Code = "free",
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7408), new TimeSpan(0, 0, 0, 0, 0)),
                             EmailAlerts = false,
                             FullHistory = false,
+                            MonitoringIntervalMinutes = 10080,
                             Name = "Gratuito",
                             TrialDays = 0,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7409), new TimeSpan(0, 0, 0, 0, 0)),
@@ -777,6 +887,7 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7416), new TimeSpan(0, 0, 0, 0, 0)),
                             EmailAlerts = true,
                             FullHistory = true,
+                            MonitoringIntervalMinutes = 720,
                             Name = "Profissional",
                             TrialDays = 0,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7417), new TimeSpan(0, 0, 0, 0, 0)),
@@ -791,6 +902,7 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7422), new TimeSpan(0, 0, 0, 0, 0)),
                             EmailAlerts = true,
                             FullHistory = true,
+                            MonitoringIntervalMinutes = 360,
                             Name = "Escritorio",
                             TrialDays = 0,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7423), new TimeSpan(0, 0, 0, 0, 0)),
@@ -813,7 +925,11 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("RevokedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("TokenHash")
@@ -830,6 +946,8 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TokenHash")
                         .IsUnique();
+
+                    b.HasIndex("SessionId", "RevokedAt");
 
                     b.ToTable("RefreshTokens");
                 });
@@ -1045,11 +1163,20 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("EndsAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("CancellationRequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("PlanId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("PastDueSince")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProviderSubscriptionId")
+                        .HasColumnType("text");
 
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1068,6 +1195,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.HasIndex("OrganizationId");
 
                     b.HasIndex("PlanId");
+
+                    b.HasIndex("ProviderSubscriptionId")
+                        .IsUnique();
 
                     b.ToTable("Subscriptions");
                 });

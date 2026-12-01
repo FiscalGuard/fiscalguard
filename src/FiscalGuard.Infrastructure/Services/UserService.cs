@@ -1,4 +1,5 @@
 using FiscalGuard.Application;
+using FiscalGuard.Application.Exceptions;
 using FiscalGuard.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -37,7 +38,7 @@ public sealed class UserService(
     {
         if (string.IsNullOrWhiteSpace(request.Email))
         {
-            throw new InvalidOperationException("E-mail do convite e obrigatorio.");
+            throw new BusinessRuleException("O e-mail do convite é obrigatório.");
         }
 
         await EnsureCanAddUserAsync(cancellationToken);
@@ -48,7 +49,7 @@ public sealed class UserService(
 
         if (alreadyMember)
         {
-            throw new InvalidOperationException("Usuario ja pertence a organizacao.");
+            throw new ResourceConflictException("Este usuário já pertence ao escritório.");
         }
 
         var openInvitation = await db.UserInvitations.SingleOrDefaultAsync(
@@ -119,7 +120,23 @@ public sealed class UserService(
         membership.IsActive = request.IsActive;
         if (membership.User is not null)
         {
-            membership.User.IsActive = request.IsActive;
+            var otherActiveMembership = request.IsActive || await db.OrganizationUsers.AnyAsync(
+                x => x.UserId == membership.UserId && x.Id != membership.Id && x.IsActive,
+                cancellationToken);
+            membership.User.IsActive = otherActiveMembership;
+
+            if (!request.IsActive)
+            {
+                var organizationTokens = await db.RefreshTokens
+                    .Where(x => x.UserId == membership.UserId
+                        && x.OrganizationId == currentUser.OrganizationId
+                        && x.RevokedAt == null)
+                    .ToListAsync(cancellationToken);
+                foreach (var token in organizationTokens)
+                {
+                    token.RevokedAt = DateTimeOffset.UtcNow;
+                }
+            }
         }
 
         db.AuditLogs.Add(new AuditLog
@@ -152,7 +169,7 @@ public sealed class UserService(
 
         if (activeUsers + openInvitations >= subscription.Plan!.UserLimit)
         {
-            throw new InvalidOperationException("Limite de usuarios do plano atingido.");
+            throw new BusinessRuleException("O limite de usuários do plano foi atingido.");
         }
     }
 
@@ -172,7 +189,7 @@ public sealed class UserService(
 
         if (!hasAnotherOwner)
         {
-            throw new InvalidOperationException("Nao e permitido remover ou inativar o ultimo proprietario da organizacao.");
+            throw new BusinessRuleException("Não é permitido remover ou inativar o último proprietário do escritório.");
         }
     }
 

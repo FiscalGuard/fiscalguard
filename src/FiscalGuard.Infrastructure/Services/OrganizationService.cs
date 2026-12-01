@@ -1,4 +1,5 @@
 using FiscalGuard.Application;
+using FiscalGuard.Application.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace FiscalGuard.Infrastructure.Services;
@@ -25,7 +26,7 @@ public sealed class OrganizationService(
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
-            throw new InvalidOperationException("Nome da organizacao e obrigatorio.");
+            throw new BusinessRuleException("O nome do escritório é obrigatório.");
         }
 
         var organization = await db.Organizations.SingleAsync(

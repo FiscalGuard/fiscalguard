@@ -30,11 +30,11 @@ public sealed class PasswordHasher
 
 public sealed class TokenFactory(IConfiguration configuration)
 {
-    public (string Token, DateTimeOffset ExpiresAt) CreateAccessToken(AppUser user, Guid organizationId, UserRole role)
+    public (string Token, DateTimeOffset ExpiresAt) CreateAccessToken(AppUser user, Guid organizationId, UserRole role, Guid sessionId)
     {
-        var secret = configuration["Jwt:Secret"] ?? "development-only-secret-change-me-please-32";
-        var issuer = configuration["Jwt:Issuer"] ?? "FiscalGuard";
-        var audience = configuration["Jwt:Audience"] ?? "FiscalGuard.Client";
+        var secret = configuration["Jwt:Secret"] ?? throw new InvalidOperationException("Jwt:Secret precisa ser configurado.");
+        var issuer = configuration["Jwt:Issuer"] ?? throw new InvalidOperationException("Jwt:Issuer precisa ser configurado.");
+        var audience = configuration["Jwt:Audience"] ?? throw new InvalidOperationException("Jwt:Audience precisa ser configurado.");
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(int.Parse(configuration["Jwt:AccessTokenMinutes"] ?? "30"));
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -44,6 +44,7 @@ public sealed class TokenFactory(IConfiguration configuration)
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Email, user.Email),
             new Claim("organization_id", organizationId.ToString()),
+            new Claim("session_id", sessionId.ToString()),
             new Claim(ClaimTypes.Role, role.ToString())
         };
         var token = new JwtSecurityToken(issuer, audience, claims, expires: expiresAt.UtcDateTime, signingCredentials: credentials);

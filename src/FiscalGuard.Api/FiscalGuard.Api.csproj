@@ -22,4 +22,11 @@
     <ProjectReference Include="..\FiscalGuard.Infrastructure\FiscalGuard.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\..\frontend\public\fiscalguard-logo.jpeg" Link="Assets\fiscalguard-logo.jpeg">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>

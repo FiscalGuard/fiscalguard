@@ -6,6 +6,10 @@
 
 .vs/
 .tmp/
+.env
+.env.*
+!.env.example
+artifacts/
 
 bin/
 obj/

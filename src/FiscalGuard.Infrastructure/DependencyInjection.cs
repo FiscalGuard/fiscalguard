@@ -23,6 +23,8 @@ public static class DependencyInjection
         services.AddScoped<TokenFactory>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<ICompanyService, CompanyService>();
+        services.AddScoped<IAuditService, AuditService>();
+        services.AddScoped<IAuditReportService, AuditReportService>();
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IFiscalMonitoringProcessor, FiscalMonitoringProcessor>();
         services.AddScoped<IFiscalMonitoringService, FiscalMonitoringService>();
@@ -34,6 +36,15 @@ public static class DependencyInjection
         services.AddScoped<IOrganizationService, OrganizationService>();
         services.AddScoped<IUserService, UserService>();
         services.AddScoped<ISubscriptionService, SubscriptionService>();
+        services.AddScoped<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(20) });
+        services.AddScoped<IBillingService>(provider => new AsaasBillingService(
+            provider.GetRequiredService<FiscalGuardDbContext>(),
+            provider.GetRequiredService<ICurrentUserContext>(),
+            provider.GetRequiredService<HttpClient>(),
+            provider.GetRequiredService<IConfiguration>(),
+            provider.GetRequiredService<ILogger<AsaasBillingService>>()));
+        services.AddScoped<IRegulatoryTaxonomyService, RegulatoryTaxonomyService>();
+        services.AddScoped<IRegulatorySourceHealthService, RegulatorySourceHealthService>();
         services.AddScoped<IRegulatoryRadarService, RegulatoryRadarService>();
         var fiscalProvider = configuration["FiscalData:Provider"] ?? "BrasilApi";
         if (string.Equals(fiscalProvider, "Mock", StringComparison.OrdinalIgnoreCase))
@@ -64,10 +75,15 @@ public static class DependencyInjection
             services.AddScoped<IEmailService, SmtpEmailService>();
         }
         services.AddScoped<DevelopmentSeeder>();
+        services.AddScoped<NotificationDeliveryJob>();
 
-        var intervalMinutes = int.TryParse(configuration["Monitoring:IntervalMinutes"], out var configuredInterval)
+        var intervalMinutes = int.TryParse(configuration["Monitoring:SchedulerPollMinutes"], out var configuredInterval)
             ? configuredInterval
-            : 60;
+            : 5;
+        if (intervalMinutes is < 1 or > 60)
+        {
+            throw new InvalidOperationException("Monitoring:SchedulerPollMinutes deve estar entre 1 e 60.");
+        }
 
         services.AddQuartz(q =>
         {
@@ -77,6 +93,13 @@ public static class DependencyInjection
                 .ForJob(jobKey)
                 .WithIdentity($"{nameof(FiscalMonitoringJob)}-trigger")
                 .WithSimpleSchedule(x => x.WithIntervalInMinutes(intervalMinutes).RepeatForever()));
+
+            var notificationJobKey = new JobKey(nameof(NotificationDeliveryJob));
+            q.AddJob<NotificationDeliveryJob>(opts => opts.WithIdentity(notificationJobKey));
+            q.AddTrigger(opts => opts
+                .ForJob(notificationJobKey)
+                .WithIdentity($"{nameof(NotificationDeliveryJob)}-trigger")
+                .WithSimpleSchedule(x => x.WithIntervalInMinutes(1).RepeatForever()));
         });
         services.AddQuartzHostedService(options => options.WaitForJobsToComplete = true);
 
