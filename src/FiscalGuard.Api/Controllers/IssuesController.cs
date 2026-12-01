@@ -24,4 +24,9 @@ public sealed class IssuesController(IIssueService issueService) : ControllerBas
     [Authorize(Roles = $"{nameof(UserRole.Owner)},{nameof(UserRole.Administrator)},{nameof(UserRole.Accountant)},{nameof(UserRole.Assistant)}")]
     public Task<FiscalIssueDetailsDto> UpdateStatus(Guid id, UpdateIssueStatusRequest request, CancellationToken cancellationToken) =>
         issueService.UpdateStatusAsync(id, request, cancellationToken);
+
+    [HttpPatch("{id:guid}/case")]
+    [Authorize(Roles = $"{nameof(UserRole.Owner)},{nameof(UserRole.Administrator)},{nameof(UserRole.Accountant)},{nameof(UserRole.Assistant)}")]
+    public Task<FiscalIssueDetailsDto> UpdateCase(Guid id, UpdateIssueCaseRequest request, CancellationToken cancellationToken) =>
+        issueService.UpdateCaseAsync(id, request, cancellationToken);
 }

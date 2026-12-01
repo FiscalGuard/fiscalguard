@@ -17,6 +17,8 @@ public sealed class FiscalIssue : Entity, IOrganizationScoped
     public DateTimeOffset DetectedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ResolvedAt { get; set; }
     public Guid? AssignedToUserId { get; set; }
+    public DateTimeOffset? DueAt { get; set; }
+    public string? Decision { get; set; }
     public string? Notes { get; set; }
     public required string DeduplicationKey { get; set; }
 }

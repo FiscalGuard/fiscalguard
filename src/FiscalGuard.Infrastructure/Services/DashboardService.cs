@@ -18,7 +18,7 @@ public sealed class DashboardService(FiscalGuardDbContext db, ICurrentUserContex
             await CountCompaniesAsync(organizationId, FiscalStatus.Regular, cancellationToken),
             await CountCompaniesAsync(organizationId, FiscalStatus.Attention, cancellationToken),
             await CountCompaniesAsync(organizationId, FiscalStatus.Irregular, cancellationToken),
-            await db.FiscalIssues.CountAsync(x => x.OrganizationId == organizationId && x.Status == IssueStatus.Open, cancellationToken),
+            await CountActiveIssuesAsync(organizationId, cancellationToken),
             await db.Alerts.CountAsync(x => x.OrganizationId == organizationId && !x.IsRead, cancellationToken),
             await db.FiscalConsultations.CountAsync(x => x.OrganizationId == organizationId, cancellationToken),
             await db.Companies.CountAsync(x => x.OrganizationId == organizationId && x.Status == CompanyStatus.Active && x.RiskLevel == "Alto", cancellationToken),
@@ -41,7 +41,8 @@ public sealed class DashboardService(FiscalGuardDbContext db, ICurrentUserContex
                     x.FiscalStatus,
                     x.RiskScore,
                     x.RiskLevel,
-                    db.FiscalIssues.Count(i => i.OrganizationId == organizationId && i.CompanyId == x.Id && i.Status == IssueStatus.Open)))
+                    db.FiscalIssues.Count(i => i.OrganizationId == organizationId && i.CompanyId == x.Id
+                        && (i.Status == IssueStatus.Open || i.Status == IssueStatus.InReview || i.Status == IssueStatus.Reopened))))
                 .ToListAsync(cancellationToken),
             await BuildValueIndicatorsAsync(organizationId, cancellationToken),
             subscription.Plan!.Name,
@@ -63,12 +64,17 @@ public sealed class DashboardService(FiscalGuardDbContext db, ICurrentUserContex
     private static int CalculateDaysRemaining(DateTimeOffset? trialEnd) =>
         trialEnd is null ? 0 : Math.Max(0, (int)Math.Ceiling((trialEnd.Value - DateTimeOffset.UtcNow).TotalDays));
 
+    private Task<int> CountActiveIssuesAsync(Guid organizationId, CancellationToken cancellationToken) =>
+        db.FiscalIssues.CountAsync(x => x.OrganizationId == organizationId
+            && (x.Status == IssueStatus.Open || x.Status == IssueStatus.InReview || x.Status == IssueStatus.Reopened),
+            cancellationToken);
+
     private async Task<IReadOnlyList<DashboardValueIndicator>> BuildValueIndicatorsAsync(Guid organizationId, CancellationToken cancellationToken)
     {
         var activeCompanies = await db.Companies.CountAsync(x => x.OrganizationId == organizationId && x.Status == CompanyStatus.Active, cancellationToken);
         var publicData = await db.Companies.CountAsync(x => x.OrganizationId == organizationId && x.Status == CompanyStatus.Active && x.PublicDataUpdatedAt != null, cancellationToken);
         var optIn = await db.Companies.CountAsync(x => x.OrganizationId == organizationId && x.Status == CompanyStatus.Active && x.IsSimplesOption == true, cancellationToken);
-        var openIssues = await db.FiscalIssues.CountAsync(x => x.OrganizationId == organizationId && x.Status == IssueStatus.Open, cancellationToken);
+        var openIssues = await CountActiveIssuesAsync(organizationId, cancellationToken);
         var recommendations = await db.FiscalIssues.CountAsync(x => x.OrganizationId == organizationId && x.Recommendation != null, cancellationToken);
 
         return

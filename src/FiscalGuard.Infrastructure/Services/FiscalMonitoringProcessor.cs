@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using FiscalGuard.Application;
+using FiscalGuard.Application.Exceptions;
 using FiscalGuard.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -22,9 +23,14 @@ public sealed class FiscalMonitoringProcessor(
             .Include(x => x.Customer)
             .SingleAsync(x => x.Id == companyId && x.OrganizationId == organizationId, cancellationToken);
 
+        var monitoringIntervalMinutes = await db.Subscriptions
+            .Where(x => x.OrganizationId == organizationId && x.Plan != null && x.Plan.AutomatedMonitoring)
+            .Select(x => (int?)x.Plan!.MonitoringIntervalMinutes)
+            .SingleOrDefaultAsync(cancellationToken);
+
         if (company.FiscalStatus == FiscalStatus.Processing)
         {
-            throw new InvalidOperationException("Consulta ja em processamento para este CNPJ.");
+            throw new ResourceConflictException("Já existe uma consulta em andamento para este CNPJ.");
         }
 
         var previous = company.FiscalStatus;
@@ -39,8 +45,7 @@ public sealed class FiscalMonitoringProcessor(
         db.FiscalConsultations.Add(consultation);
 
         ApplyCompanySnapshot(company, result.CompanySnapshot);
-        UpdateCompanyStatus(company, result);
-        await UpdateRiskAsync(organizationId, company, result.Findings, cancellationToken);
+        UpdateCompanyStatus(company, result, monitoringIntervalMinutes);
         db.FiscalStatusHistory.Add(new FiscalStatusHistory
         {
             OrganizationId = organizationId,
@@ -55,6 +60,16 @@ public sealed class FiscalMonitoringProcessor(
             await UpsertIssueAsync(organizationId, company, consultation, finding, cancellationToken);
         }
 
+        if (result.Success)
+        {
+            await ResolveMissingConsultationIssuesAsync(
+                organizationId,
+                company,
+                result.Findings,
+                cancellationToken);
+        }
+
+        await UpdateRiskAsync(organizationId, company, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         logger.LogInformation(
             "Fiscal consultation processed for company {CompanyId} in organization {OrganizationId} by {UserId}",
@@ -108,14 +123,14 @@ public sealed class FiscalMonitoringProcessor(
             DurationMs = durationMs
         };
 
-    private static void UpdateCompanyStatus(Company company, FiscalConsultationResult result)
+    private static void UpdateCompanyStatus(Company company, FiscalConsultationResult result, int? monitoringIntervalMinutes)
     {
         var now = DateTimeOffset.UtcNow;
         company.FiscalStatus = result.Status;
         company.LastConsultedAt = now;
-        company.NextConsultationAt = company.MonitoringFrequency == MonitoringFrequency.Manual
-            ? null
-            : now.AddDays((int)company.MonitoringFrequency);
+        company.NextConsultationAt = monitoringIntervalMinutes is > 0
+            ? now.AddMinutes(monitoringIntervalMinutes.Value)
+            : null;
     }
 
     private static void ApplyCompanySnapshot(Company company, FiscalCompanySnapshot? snapshot)
@@ -161,38 +176,28 @@ public sealed class FiscalMonitoringProcessor(
         {
             company.TaxRegime = TaxRegime.SimplesNacional;
         }
+        else if (snapshot.IsSimplesOption is false)
+        {
+            company.TaxRegime = TaxRegime.Unknown;
+        }
     }
 
     private async Task UpdateRiskAsync(
         Guid organizationId,
         Company company,
-        IReadOnlyList<FiscalFinding> currentFindings,
         CancellationToken cancellationToken)
     {
-        var openIssues = await db.FiscalIssues
-            .Where(x => x.OrganizationId == organizationId && x.CompanyId == company.Id && x.Status == IssueStatus.Open)
+        var activeIssueSeverities = await db.FiscalIssues
+            .Where(x => x.OrganizationId == organizationId
+                && x.CompanyId == company.Id
+                && (x.Status == IssueStatus.Open || x.Status == IssueStatus.InReview || x.Status == IssueStatus.Reopened))
             .Select(x => x.Severity)
             .ToListAsync(cancellationToken);
 
-        var severities = openIssues.Concat(currentFindings.Select(x => x.Severity)).ToList();
         var score = 10;
+        score += activeIssueSeverities.Sum(SeverityPoints);
 
-        score += severities.Count(x => x == IssueSeverity.Critical) * 35;
-        score += severities.Count(x => x == IssueSeverity.High) * 25;
-        score += severities.Count(x => x == IssueSeverity.Medium) * 12;
-        score += severities.Count(x => x == IssueSeverity.Low) * 6;
-
-        if (company.RegistrationStatus is not null && !company.RegistrationStatus.Equals("ATIVA", StringComparison.OrdinalIgnoreCase))
-        {
-            score += 25;
-        }
-
-        if (company.IsSimplesOption is false)
-        {
-            score += 20;
-        }
-
-        if (company.LastConsultedAt is null || company.LastConsultedAt < DateTimeOffset.UtcNow.AddDays(-30))
+        if (company.PublicDataUpdatedAt is null || company.PublicDataUpdatedAt < DateTimeOffset.UtcNow.AddDays(-30))
         {
             score += 8;
         }
@@ -213,6 +218,50 @@ public sealed class FiscalMonitoringProcessor(
             _ => "Risco baixo: dados publicos nao indicam irregularidade relevante neste momento."
         };
     }
+
+    private async Task ResolveMissingConsultationIssuesAsync(
+        Guid organizationId,
+        Company company,
+        IReadOnlyList<FiscalFinding> currentFindings,
+        CancellationToken cancellationToken)
+    {
+        var currentKeys = currentFindings
+            .Select(finding => BuildDeduplicationKey(company.Id, finding.ExternalKey))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var previousIssues = await db.FiscalIssues
+            .Where(issue => issue.OrganizationId == organizationId
+                && issue.CompanyId == company.Id
+                && issue.Origin == IssueOrigin.FiscalConsultation
+                && (issue.Status == IssueStatus.Open || issue.Status == IssueStatus.InReview || issue.Status == IssueStatus.Reopened))
+            .ToListAsync(cancellationToken);
+
+        foreach (var issue in previousIssues.Where(issue => !currentKeys.Contains(issue.DeduplicationKey)))
+        {
+            var previousStatus = issue.Status;
+            issue.Status = IssueStatus.Resolved;
+            issue.ResolvedAt = DateTimeOffset.UtcNow;
+            issue.UpdatedAt = DateTimeOffset.UtcNow;
+            db.FiscalIssueHistory.Add(new FiscalIssueHistory
+            {
+                OrganizationId = organizationId,
+                FiscalIssueId = issue.Id,
+                PreviousStatus = previousStatus,
+                NewStatus = IssueStatus.Resolved,
+                Action = "system_resolved",
+                Notes = "Sinal não retornou na consulta pública bem-sucedida mais recente."
+            });
+        }
+    }
+
+    private static int SeverityPoints(IssueSeverity severity) => severity switch
+    {
+        IssueSeverity.Critical => 35,
+        IssueSeverity.High => 25,
+        IssueSeverity.Medium => 12,
+        IssueSeverity.Low => 6,
+        _ => 0
+    };
 
     private async Task UpsertIssueAsync(
         Guid organizationId,
@@ -248,7 +297,7 @@ public sealed class FiscalMonitoringProcessor(
         {
             await ReopenIssueIfNeededAsync(organizationId, company, issue, finding, cancellationToken);
             issue.UpdatedAt = DateTimeOffset.UtcNow;
-            issue.Severity = finding.Severity > issue.Severity ? finding.Severity : issue.Severity;
+            issue.Severity = finding.Severity;
             issue.Description = finding.Description;
             issue.Recommendation = finding.Recommendation;
             issue.EvidenceType = finding.EvidenceType;
@@ -279,12 +328,14 @@ public sealed class FiscalMonitoringProcessor(
 
         var previousStatus = issue.Status;
         issue.Status = IssueStatus.Reopened;
+        issue.ResolvedAt = null;
         db.FiscalIssueHistory.Add(new FiscalIssueHistory
         {
             OrganizationId = organizationId,
             FiscalIssueId = issue.Id,
             PreviousStatus = previousStatus,
             NewStatus = IssueStatus.Reopened,
+            Action = "system_reopened",
             Notes = "Irregularidade reapareceu em nova consulta."
         });
         await AddAlertAsync(organizationId, company, issue, AlertType.IssueReopened, "Pendencia reaberta", finding, cancellationToken);
