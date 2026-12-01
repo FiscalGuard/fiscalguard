@@ -164,18 +164,18 @@ export function LandingPage() {
             <h2 className="mt-5 text-3xl font-black text-fiscal-navy md:text-4xl">Preço acompanha o tamanho da carteira</h2>
             <p className="mx-auto mt-3 max-w-2xl text-slate-600">Comece pequeno e amplie a cobertura conforme sua operação cresce. Sem cobrança por consulta ou surpresa no fim do mês.</p>
           </div>
-          {plans.length > 0 ? <div className="mt-10 grid gap-5 md:grid-cols-3">
+          {plans.length > 0 ? <div className="mt-10 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
             {plans.filter(plan => plan.code !== 'trial').map(plan => <article key={plan.code} className={`relative flex flex-col rounded-md border bg-white p-6 shadow-sm ${plan.code === 'professional' ? 'border-fiscal-blue ring-1 ring-blue-100' : 'border-slate-200'}`}>
               {plan.code === 'professional' && <span className="absolute -top-3 left-5 rounded-md bg-fiscal-blue px-3 py-1 text-xs font-bold text-white">MAIS ESCOLHIDO</span>}
               <h3 className="text-xl font-bold text-fiscal-navy">{plan.name}</h3>
               <p className="mt-4 text-3xl font-black text-fiscal-navy">{plan.monthlyPrice == null ? 'Sob consulta' : formatPrice(plan.monthlyPrice)}{plan.monthlyPrice != null && <span className="text-sm font-medium text-slate-500">/mês</span>}</p>
-              <p className="mt-2 text-sm text-slate-600">Para {plan.code === 'free' ? 'conhecer o monitoramento' : plan.code === 'professional' ? 'escritórios em crescimento' : 'operações contábeis com carteira ampla'}.</p>
+              <p className="mt-2 text-sm text-slate-600">{plan.code === 'free' ? 'Experimentação permanente para começar.' : plan.code === 'essential' ? 'Para escritórios que estão começando a monitorar.' : plan.code === 'professional' ? 'Para carteiras em crescimento.' : 'Para operações contábeis com carteira ampla.'}</p>
               <ul className="mt-6 flex-1 space-y-3 text-sm text-slate-600">
                 <PricingFeature>{plan.cnpjLimit} CNPJs monitorados</PricingFeature>
                 <PricingFeature>{plan.userLimit} {plan.userLimit === 1 ? 'usuário' : 'usuários'}</PricingFeature>
                 <PricingFeature>Verificação automática a cada {formatPlanInterval(plan.monitoringIntervalMinutes)}</PricingFeature>
-                <PricingFeature>{plan.emailAlerts ? 'Alertas por e-mail' : 'Central de alertas'}</PricingFeature>
-                <PricingFeature>{plan.fullHistory ? 'Histórico e auditoria completos' : 'Histórico essencial'}</PricingFeature>
+                <PricingFeature>{plan.emailAlerts ? 'Alertas por e-mail' : 'Sem alertas por e-mail'}</PricingFeature>
+                <PricingFeature>{plan.fullHistory ? 'Histórico completo' : 'Histórico essencial'}</PricingFeature>
               </ul>
               <Link to="/cadastro" className={plan.code === 'professional' ? 'btn-primary mt-7 justify-center' : 'btn-secondary mt-7 justify-center'}>{plan.code === 'free' ? 'Começar grátis' : 'Testar por 14 dias'} <ArrowRight size={16} /></Link>
             </article>)}

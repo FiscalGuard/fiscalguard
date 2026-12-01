@@ -1,4 +1,4 @@
-import { Activity, Building2, Database, ExternalLink, Fingerprint, Layers3, Newspaper, RefreshCw, Scale, ShieldCheck, Sparkles } from 'lucide-react';
+import { Activity, BriefcaseBusiness, Building2, Database, ExternalLink, Factory, Fingerprint, Layers3, Newspaper, RefreshCw, Scale, ShieldCheck, ShoppingBag, Sparkles, Truck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { api } from '../../services/api';
@@ -111,8 +111,10 @@ export function RegulatoryRadarPage() {
           <div className="mt-4 grid gap-3 lg:grid-cols-4">
             {taxonomy.segments.slice(0, 4).map((segment) => (
               <div key={segment.key} className="rounded-md border border-slate-100 bg-slate-50 p-4">
-                <div className="flex items-start gap-2">
-                  <Fingerprint size={17} className="mt-1 text-fiscal-blue" />
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-blue-50 text-fiscal-blue">
+                    <SegmentIcon segmentKey={segment.key} />
+                  </span>
                   <div>
                     <div className="font-semibold text-fiscal-navy">{segment.name}</div>
                     <p className="mt-1 text-sm leading-6 text-slate-600">{segment.businessValue}</p>
@@ -217,6 +219,20 @@ export function RegulatoryRadarPage() {
       </section>
     </div>
   );
+}
+
+function SegmentIcon({ segmentKey }: { segmentKey: string }) {
+  const Icon = segmentKey === 'comercio-varejo'
+    ? ShoppingBag
+    : segmentKey === 'servicos'
+      ? BriefcaseBusiness
+      : segmentKey === 'industria'
+        ? Factory
+        : segmentKey === 'transporte-logistica'
+          ? Truck
+          : Fingerprint;
+
+  return <Icon className="h-5 w-5" strokeWidth={2.1} aria-hidden="true" />;
 }
 
 function MiniStat({ label, value }: { label: string; value: number }) {

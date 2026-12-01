@@ -146,8 +146,8 @@ export function SubscriptionPage() {
         <p className="mt-1">{subscription.status === 'Blocked' ? 'O monitoramento automático está suspenso. Regularize a cobrança no Asaas para reativar a assinatura.' : `O monitoramento permanece ativo até ${subscription.pastDueGraceEndsAt ? new Date(subscription.pastDueGraceEndsAt).toLocaleDateString('pt-BR') : 'o fim do prazo de regularização'}. Novas empresas não podem ser adicionadas enquanto houver pagamento pendente.`}</p>
       </section>}
 
-      <section className="grid items-stretch gap-4 lg:grid-cols-4">
-        {plans.map(plan => {
+      <section className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {plans.filter(plan => plan.code !== 'trial').map(plan => {
           const current = subscription?.planCode === plan.code;
           const paid = isPaid(plan.code);
           const canCheckout = paid && plan.monthlyPrice != null && plan.checkoutConfigured;

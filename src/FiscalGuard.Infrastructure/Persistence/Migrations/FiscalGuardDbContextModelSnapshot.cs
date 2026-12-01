@@ -973,9 +973,24 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         },
                         new
                         {
+                            Id = new Guid("10000000-0000-0000-0000-000000000005"),
+                            AutomatedMonitoring = true,
+                            CnpjLimit = 20,
+                            Code = "essential",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            EmailAlerts = true,
+                            FullHistory = true,
+                            MonitoringIntervalMinutes = 1440,
+                            Name = "Essencial",
+                            TrialDays = 0,
+                            UpdatedAt = new DateTimeOffset(new DateTime(2026, 12, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            UserLimit = 3
+                        },
+                        new
+                        {
                             Id = new Guid("10000000-0000-0000-0000-000000000003"),
                             AutomatedMonitoring = true,
-                            CnpjLimit = 50,
+                            CnpjLimit = 75,
                             Code = "professional",
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7416), new TimeSpan(0, 0, 0, 0, 0)),
                             EmailAlerts = true,
@@ -996,7 +1011,7 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                             EmailAlerts = true,
                             FullHistory = true,
                             MonitoringIntervalMinutes = 360,
-                            Name = "Escritorio",
+                            Name = "Escritório",
                             TrialDays = 0,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 8, 4, 23, 57, 48, 760, DateTimeKind.Unspecified).AddTicks(7423), new TimeSpan(0, 0, 0, 0, 0)),
                             UserLimit = 30
