@@ -187,12 +187,28 @@ public sealed class FiscalMonitoringProcessor(
         Company company,
         CancellationToken cancellationToken)
     {
-        var activeIssueSeverities = await db.FiscalIssues
+        var persistedActiveIssues = await db.FiscalIssues
             .Where(x => x.OrganizationId == organizationId
                 && x.CompanyId == company.Id
                 && (x.Status == IssueStatus.Open || x.Status == IssueStatus.InReview || x.Status == IssueStatus.Reopened))
-            .Select(x => x.Severity)
+            .Select(x => new { x.Id, x.Severity })
             .ToListAsync(cancellationToken);
+        var changedIssues = db.ChangeTracker.Entries<FiscalIssue>()
+            .Where(entry => entry.Entity.OrganizationId == organizationId
+                && entry.Entity.CompanyId == company.Id
+                && entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .ToDictionary(entry => entry.Entity.Id);
+        var persistedIssueIds = persistedActiveIssues.Select(issue => issue.Id).ToHashSet();
+        var activeIssueSeverities = persistedActiveIssues
+            .Where(issue => !changedIssues.TryGetValue(issue.Id, out var entry)
+                || (entry.State != EntityState.Deleted && IsActiveIssue(entry.Entity.Status)))
+            .Select(issue => changedIssues.TryGetValue(issue.Id, out var entry) ? entry.Entity.Severity : issue.Severity)
+            .Concat(changedIssues.Values
+                .Where(entry => (entry.State is EntityState.Added or EntityState.Modified)
+                    && !persistedIssueIds.Contains(entry.Entity.Id)
+                    && IsActiveIssue(entry.Entity.Status))
+                .Select(entry => entry.Entity.Severity))
+            .ToList();
 
         var score = 10;
         score += activeIssueSeverities.Sum(SeverityPoints);
@@ -262,6 +278,9 @@ public sealed class FiscalMonitoringProcessor(
         IssueSeverity.Low => 6,
         _ => 0
     };
+
+    private static bool IsActiveIssue(IssueStatus status) =>
+        status is IssueStatus.Open or IssueStatus.InReview or IssueStatus.Reopened;
 
     private async Task UpsertIssueAsync(
         Guid organizationId,
