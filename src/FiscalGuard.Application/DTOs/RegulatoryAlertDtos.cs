@@ -47,3 +47,50 @@ public sealed record RegulatoryRadarSummary(
     int MatchesStored,
     string MatchingModel,
     IReadOnlyList<RegulatoryAlertDto> Alerts);
+
+public sealed record RegulatoryTaxonomySummary(
+    DateTimeOffset GeneratedAt,
+    string Version,
+    IReadOnlyList<RegulatoryTaxonomySegmentDto> Segments,
+    IReadOnlyList<string> ProfileHints);
+
+public sealed record RegulatoryTaxonomySegmentDto(
+    string Key,
+    string Name,
+    string Description,
+    IReadOnlyList<string> ProfileTerms,
+    IReadOnlyList<string> RegulatoryTerms,
+    string BusinessValue,
+    string SuggestedUse);
+
+public sealed record RegulatoryTaxonomySignalDto(
+    string Label,
+    IReadOnlyList<string> Terms,
+    int Score,
+    string Reason);
+
+public sealed record RegulatorySourceHealthSummary(
+    DateTimeOffset GeneratedAt,
+    int TotalSources,
+    int OnlineSources,
+    int AttentionSources,
+    int OfflineSources,
+    DateTimeOffset? LastSuccessfulRunAt,
+    IReadOnlyList<RegulatorySourceHealthDto> Sources);
+
+public sealed record RegulatorySourceHealthDto(
+    string SourceKey,
+    string SourceName,
+    string Status,
+    string StatusLabel,
+    DateTimeOffset? LastRunAt,
+    DateTimeOffset? LastSuccessAt,
+    int DocumentsFoundLastRun,
+    int DocumentsAcceptedLastRun,
+    int TotalRuns,
+    int TotalDocumentsAccepted,
+    decimal SuccessRatePercent,
+    long AverageDurationMs,
+    string? LastError,
+    string? StatusMessage);
+

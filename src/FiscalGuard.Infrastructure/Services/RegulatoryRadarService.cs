@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
 using FiscalGuard.Application;
@@ -19,6 +20,7 @@ public sealed class RegulatoryRadarService(
     FiscalGuardDbContext db,
     ICurrentUserContext currentUser,
     IConfiguration configuration,
+    IRegulatoryTaxonomyService regulatoryTaxonomy,
     ILogger<RegulatoryRadarService> logger) : IRegulatoryRadarService
 {
     private static readonly SemaphoreSlim CacheLock = new(1, 1);
@@ -54,6 +56,7 @@ public sealed class RegulatoryRadarService(
             .ToArray();
         var themes = configuredThemes.Length > 0 ? configuredThemes : DefaultThemes;
         var baseUrl = configuration["RegulatoryRadar:CamaraBaseUrl"] ?? "https://dadosabertos.camara.leg.br/api/v2/";
+        var senadoBaseUrl = configuration["RegulatoryRadar:SenadoBaseUrl"] ?? "https://legis.senado.leg.br/";
         var days = int.TryParse(configuration["RegulatoryRadar:LookbackDays"], out var configuredDays) ? configuredDays : 1460;
         var maxItems = int.TryParse(configuration["RegulatoryRadar:MaxItems"], out var configuredMax) ? configuredMax : 8;
         var cacheMinutes = int.TryParse(configuration["RegulatoryRadar:CacheMinutes"], out var configuredCache) ? configuredCache : 30;
@@ -118,6 +121,10 @@ public sealed class RegulatoryRadarService(
                     : "Proposições encontradas e normalizadas para o radar."
             });
 
+            var senadoResult = await FetchSenadoThemesAsync(senadoBaseUrl, themes, days, cancellationToken);
+            legislativeAlerts.AddRange(senadoResult.Alerts);
+            diagnostics.Add(senadoResult.Diagnostic);
+
             var officialSlots = Math.Min(4, maxItems);
             var selectedOfficialAlerts = officialAlerts
                 .GroupBy(x => x.Id)
@@ -125,14 +132,24 @@ public sealed class RegulatoryRadarService(
                 .Take(officialSlots)
                 .ToList();
 
-            var selectedLegislativeAlerts = legislativeAlerts
+            var selectedSenadoAlerts = legislativeAlerts
+                .Where(x => x.Source == "Senado Federal")
                 .GroupBy(x => x.Id)
                 .Select(x => x.First())
                 .OrderByDescending(x => x.PresentedAt ?? DateTimeOffset.MinValue)
-                .Take(Math.Max(0, maxItems - selectedOfficialAlerts.Count))
+                .Take(Math.Min(2, Math.Max(0, maxItems - selectedOfficialAlerts.Count)))
+                .ToList();
+
+            var selectedLegislativeAlerts = legislativeAlerts
+                .Where(x => x.Source != "Senado Federal")
+                .GroupBy(x => x.Id)
+                .Select(x => x.First())
+                .OrderByDescending(x => x.PresentedAt ?? DateTimeOffset.MinValue)
+                .Take(Math.Max(0, maxItems - selectedOfficialAlerts.Count - selectedSenadoAlerts.Count))
                 .ToList();
 
             var deduplicated = selectedOfficialAlerts
+                .Concat(selectedSenadoAlerts)
                 .Concat(selectedLegislativeAlerts)
                 .OrderByDescending(x => x.SourceType == "Notícia ou ato oficial")
                 .ThenByDescending(x => x.PresentedAt ?? DateTimeOffset.MinValue)
@@ -142,14 +159,14 @@ public sealed class RegulatoryRadarService(
             CachedUntil = DateTimeOffset.UtcNow.AddMinutes(cacheMinutes);
             CachedSummary = new RegulatoryRadarSummary(
                 DateTimeOffset.UtcNow,
-                "Receita Federal, Simples Nacional e Câmara dos Deputados",
+                "Receita Federal, Simples Nacional, Câmara dos Deputados e Senado Federal",
                 false,
                 CachedUntil,
                 themes,
                 diagnostics,
                 0,
                 0,
-                "Regras auditáveis por tema, regime tributário, CNAE, UF/município e tags da empresa. IA pode ser adicionada depois como apoio, sem substituir a evidência oficial.",
+                "Regras auditáveis por tema, regime tributário, CNAE, UF/município e tags da empresa.",
                 deduplicated);
 
             return await EnrichWithPortfolioAsync(CachedSummary, true, cancellationToken);
@@ -320,6 +337,162 @@ public sealed class RegulatoryRadarService(
         return alerts;
     }
 
+    private async Task<(IReadOnlyList<RegulatoryAlertDto> Alerts, RegulatorySourceDiagnosticDto Diagnostic)> FetchSenadoThemesAsync(
+        string baseUrl,
+        IReadOnlyList<string> themes,
+        int lookbackDays,
+        CancellationToken cancellationToken)
+    {
+        var run = StartRun("senado", "Senado Federal - Dados Abertos", $"{baseUrl.TrimEnd('/')}/dadosabertos/processo");
+        var watch = Stopwatch.StartNew();
+        var alerts = new List<RegulatoryAlertDto>();
+
+        try
+        {
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri(baseUrl),
+                Timeout = TimeSpan.FromSeconds(15)
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("FiscalGuardTech-RegulatoryRadar/1.0");
+            client.DefaultRequestHeaders.Accept.Clear();
+            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            foreach (var theme in themes)
+            {
+                foreach (var query in BuildQueries(theme))
+                {
+                    var fetched = await FetchSenadoQueryAsync(client, query, theme, lookbackDays, cancellationToken);
+                    alerts.AddRange(fetched);
+                    if (alerts.Any(x => x.Theme == theme))
+                    {
+                        break;
+                    }
+                }
+            }
+
+            var accepted = alerts.GroupBy(x => x.Id).Select(x => x.First()).ToList();
+            watch.Stop();
+            return (
+                accepted,
+                run with
+                {
+                    FinishedAt = DateTimeOffset.UtcNow,
+                    DurationMs = watch.ElapsedMilliseconds,
+                    DocumentsFound = alerts.Count,
+                    DocumentsAccepted = accepted.Count,
+                    StatusMessage = accepted.Count == 0
+                        ? "A fonte respondeu, mas nenhuma matéria do Senado passou pelos temas configurados."
+                        : "Matérias do Senado encontradas e normalizadas para o radar."
+                });
+        }
+        catch (Exception ex)
+        {
+            watch.Stop();
+            logger.LogWarning(ex, "Failed to fetch Senado regulatory data");
+            return (
+                [],
+                run with
+                {
+                    Success = false,
+                    FinishedAt = DateTimeOffset.UtcNow,
+                    DurationMs = watch.ElapsedMilliseconds,
+                    Error = ex.Message,
+                    StatusMessage = "Não foi possível consultar o Senado Federal nesta atualização."
+                });
+        }
+    }
+
+    private static async Task<IReadOnlyList<RegulatoryAlertDto>> FetchSenadoQueryAsync(
+        HttpClient client,
+        string query,
+        string theme,
+        int lookbackDays,
+        CancellationToken cancellationToken)
+    {
+        var startDate = DateTime.UtcNow.AddDays(-lookbackDays).ToString("yyyy-MM-dd");
+        var paths = new[]
+        {
+            $"dadosabertos/processo?termo={Uri.EscapeDataString(query)}&dataInicioApresentacao={startDate}&tramitando=S&v=1",
+            $"dadosabertos/materia/pesquisa/lista.json?palavraChave={Uri.EscapeDataString(query)}&tramitando=S&v=7"
+        };
+
+        foreach (var path in paths)
+        {
+            using var response = await client.GetAsync(path, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                continue;
+            }
+
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                continue;
+            }
+
+            using var document = JsonDocument.Parse(json);
+            var alerts = ExtractSenadoAlerts(document.RootElement, theme);
+            if (alerts.Count > 0)
+            {
+                return alerts;
+            }
+        }
+
+        return [];
+    }
+
+    private static IReadOnlyList<RegulatoryAlertDto> ExtractSenadoAlerts(JsonElement root, string theme)
+    {
+        var objects = new List<JsonElement>();
+        CollectJsonObjects(root, objects);
+
+        return objects
+            .Select(item => ToSenadoAlert(item, theme))
+            .Where(alert => alert is not null)
+            .Select(alert => alert!)
+            .GroupBy(x => x.Id)
+            .Select(x => x.First())
+            .Take(5)
+            .ToList();
+    }
+
+    private static RegulatoryAlertDto? ToSenadoAlert(JsonElement item, string theme)
+    {
+        var summary = FirstJsonString(item, "ementa", "ementaMateria", "Ementa", "EmentaMateria", "descricaoEmenta", "DescricaoObjetivoProcesso");
+        if (string.IsNullOrWhiteSpace(summary) || !IsRelevantOfficialAlert($"{summary} {theme}"))
+        {
+            return null;
+        }
+
+        var id = FirstJsonString(item, "idProcesso", "codigoMateria", "CodigoMateria", "codigo", "Codigo", "IdentificacaoProcesso")
+            ?? StableHash(summary);
+        var sigla = FirstJsonString(item, "sigla", "SiglaMateria", "siglaMateria", "SiglaSubtipoMateria", "siglaTipo") ?? "Matéria";
+        var numero = FirstJsonString(item, "numero", "NumeroMateria", "numeroMateria", "NumeroProcesso");
+        var ano = FirstJsonString(item, "ano", "AnoMateria", "anoMateria", "AnoProcesso");
+        var title = $"{sigla}{(string.IsNullOrWhiteSpace(numero) ? string.Empty : $" {numero}")}{(string.IsNullOrWhiteSpace(ano) ? string.Empty : $"/{ano}")}";
+        var date = TryParseDate(FirstJsonString(item, "dataApresentacao", "DataApresentacao", "data", "Data", "DataLeitura"));
+        var url = FirstJsonString(item, "url", "Url", "urlDetalhe", "UrlDetalhe", "link", "Link")
+            ?? $"https://legis.senado.leg.br/dadosabertos/materia/{id}";
+        var impact = ClassifyImpact(summary, theme);
+
+        return new RegulatoryAlertDto(
+            $"senado:{id}",
+            title,
+            summary,
+            "Senado Federal",
+            url,
+            "Proposição legislativa",
+            theme,
+            impact.Level,
+            impact.Reason,
+            impact.BusinessImpact,
+            impact.SuggestedAction,
+            date,
+            0,
+            []);
+    }
+
     private static IReadOnlyList<string> BuildQueries(string theme)
     {
         var normalized = theme.ToLowerInvariant();
@@ -485,7 +658,9 @@ public sealed class RegulatoryRadarService(
                 x.MainCnaeCode,
                 x.MainCnaeDescription,
                 x.PublicAddress,
-                x.Tags
+                x.Tags,
+                x.OperationalSegment,
+                x.FiscalProfile
             })
             .ToListAsync(cancellationToken);
 
@@ -494,7 +669,7 @@ public sealed class RegulatoryRadarService(
             .Select(alert =>
             {
                 var affected = companies
-                    .Select(company => MatchCompany(alert, company.Id, company.LegalName, company.Cnpj, company.IsSimplesOption, company.IsMeiOption, company.MainCnaeCode, company.MainCnaeDescription, company.PublicAddress, company.Tags))
+                    .Select(company => MatchCompany(alert, company.Id, company.LegalName, company.Cnpj, company.IsSimplesOption, company.IsMeiOption, company.MainCnaeCode, company.MainCnaeDescription, company.PublicAddress, company.Tags, company.OperationalSegment, company.FiscalProfile))
                     .Where(x => x is not null)
                     .Select(x => x!)
                     .OrderByDescending(x => x.Score)
@@ -525,7 +700,7 @@ public sealed class RegulatoryRadarService(
         };
     }
 
-    private static RegulatoryAffectedCompanyDto? MatchCompany(
+    private RegulatoryAffectedCompanyDto? MatchCompany(
         RegulatoryAlertDto alert,
         Guid id,
         string legalName,
@@ -535,9 +710,12 @@ public sealed class RegulatoryRadarService(
         string? cnaeCode,
         string? cnaeDescription,
         string? publicAddress,
-        string? tags)
+        string? tags,
+        string? operationalSegment,
+        string? fiscalProfile)
     {
         var text = Normalize($"{alert.Theme} {alert.Title} {alert.Summary}");
+        var segmentSignals = regulatoryTaxonomy.BuildSignals(operationalSegment, fiscalProfile);
         var score = 0;
         var terms = new List<string>();
         var reasons = new List<string>();
@@ -576,6 +754,16 @@ public sealed class RegulatoryRadarService(
             score += 30;
             terms.Add("tags");
             reasons.Add("tema relacionado às tags internas da empresa");
+        }
+
+        foreach (var signal in segmentSignals)
+        {
+            if (ContainsAny(text, signal.Terms.ToArray()))
+            {
+                score += signal.Score;
+                terms.Add(signal.Label);
+                reasons.Add(signal.Reason);
+            }
         }
 
         if (text.Contains("tribut") || text.Contains("imposto") || text.Contains("nota fiscal") || text.Contains("icms") || text.Contains("iss"))
@@ -840,6 +1028,91 @@ public sealed class RegulatoryRadarService(
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return $"sha256:{Convert.ToHexString(bytes).ToLowerInvariant()}";
     }
+
+    private static string StableHash(string value)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return Convert.ToHexString(bytes).ToLowerInvariant()[..16];
+    }
+
+    private static void CollectJsonObjects(JsonElement element, List<JsonElement> objects)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                objects.Add(element);
+                foreach (var property in element.EnumerateObject())
+                {
+                    CollectJsonObjects(property.Value, objects);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    CollectJsonObjects(item, objects);
+                }
+                break;
+        }
+    }
+
+    private static string? FirstJsonString(JsonElement element, params string[] names)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        foreach (var name in names)
+        {
+            if (TryGetJsonProperty(element, name, out var value))
+            {
+                var text = JsonValueAsString(value);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return CleanText(text);
+                }
+            }
+        }
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                var nested = FirstJsonString(property.Value, names);
+                if (!string.IsNullOrWhiteSpace(nested))
+                {
+                    return nested;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryGetJsonProperty(JsonElement element, string name, out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? JsonValueAsString(JsonElement value) =>
+        value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number => value.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => null
+        };
 
     private static int ToRelevanceScore(string impactLevel) =>
         Normalize(impactLevel) switch
