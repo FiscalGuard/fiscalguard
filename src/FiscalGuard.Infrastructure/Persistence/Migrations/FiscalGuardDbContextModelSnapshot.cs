@@ -22,63 +22,6 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("FiscalGuard.Domain.BillingCheckoutAttempt", b =>
-                {
-                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
-                    b.Property<decimal>("Amount").HasColumnType("numeric");
-                    b.Property<string>("CheckoutUrl").HasColumnType("text");
-                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
-                    b.Property<string>("ExternalReference").IsRequired().HasColumnType("text");
-                    b.Property<Guid>("OrganizationId").HasColumnType("uuid");
-                    b.Property<DateTimeOffset?>("PaidAt").HasColumnType("timestamp with time zone");
-                    b.Property<Guid>("PlanId").HasColumnType("uuid");
-                    b.Property<string>("ProviderCheckoutId").HasColumnType("text");
-                    b.Property<string>("ProviderCustomerId").HasColumnType("text");
-                    b.Property<string>("ProviderSubscriptionId").HasColumnType("text");
-                    b.Property<string>("Status").IsRequired().HasColumnType("text");
-                    b.Property<DateTimeOffset>("UpdatedAt").HasColumnType("timestamp with time zone");
-                    b.HasKey("Id");
-                    b.HasIndex("OrganizationId", "CreatedAt");
-                    b.HasIndex("ExternalReference").IsUnique();
-                    b.HasIndex("ProviderCheckoutId").IsUnique();
-                    b.HasIndex("ProviderCustomerId");
-                    b.ToTable("BillingCheckoutAttempts");
-                });
-
-            modelBuilder.Entity("FiscalGuard.Domain.BillingPayment", b =>
-                {
-                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
-                    b.Property<decimal>("Amount").HasColumnType("numeric");
-                    b.Property<string>("BankSlipUrl").HasColumnType("text");
-                    b.Property<string>("BillingType").HasColumnType("text");
-                    b.Property<DateOnly?>("DueDate").HasColumnType("date");
-                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
-                    b.Property<string>("InvoiceUrl").HasColumnType("text");
-                    b.Property<Guid>("OrganizationId").HasColumnType("uuid");
-                    b.Property<DateTimeOffset?>("ProviderCreatedAt").HasColumnType("timestamp with time zone");
-                    b.Property<string>("ProviderPaymentId").IsRequired().HasColumnType("text");
-                    b.Property<string>("ProviderSubscriptionId").HasColumnType("text");
-                    b.Property<string>("Status").IsRequired().HasColumnType("text");
-                    b.Property<DateTimeOffset>("UpdatedAt").HasColumnType("timestamp with time zone");
-                    b.HasKey("Id");
-                    b.HasIndex("OrganizationId", "DueDate");
-                    b.HasIndex("ProviderPaymentId").IsUnique();
-                    b.ToTable("BillingPayments");
-                });
-
-            modelBuilder.Entity("FiscalGuard.Domain.BillingWebhookEvent", b =>
-                {
-                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
-                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
-                    b.Property<string>("EventType").IsRequired().HasColumnType("text");
-                    b.Property<string>("ProviderEventId").IsRequired().HasColumnType("text");
-                    b.Property<DateTimeOffset>("ProcessedAt").HasColumnType("timestamp with time zone");
-                    b.Property<DateTimeOffset>("UpdatedAt").HasColumnType("timestamp with time zone");
-                    b.HasKey("Id");
-                    b.HasIndex("ProviderEventId").IsUnique();
-                    b.ToTable("BillingWebhookEvents");
-                });
-
             modelBuilder.Entity("FiscalGuard.Domain.Alert", b =>
                 {
                     b.Property<Guid>("Id")
@@ -201,6 +144,150 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("AuditLogs");
+                });
+
+            modelBuilder.Entity("FiscalGuard.Domain.BillingCheckoutAttempt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("CheckoutUrl")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ExternalReference")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("PaidAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProviderCheckoutId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderCustomerId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderSubscriptionId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExternalReference")
+                        .IsUnique();
+
+                    b.HasIndex("ProviderCheckoutId")
+                        .IsUnique();
+
+                    b.HasIndex("ProviderCustomerId");
+
+                    b.HasIndex("OrganizationId", "CreatedAt");
+
+                    b.ToTable("BillingCheckoutAttempts");
+                });
+
+            modelBuilder.Entity("FiscalGuard.Domain.BillingPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("BankSlipUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("BillingType")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly?>("DueDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("InvoiceUrl")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ProviderCreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProviderPaymentId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderSubscriptionId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProviderPaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "DueDate");
+
+                    b.ToTable("BillingPayments");
+                });
+
+            modelBuilder.Entity("FiscalGuard.Domain.BillingWebhookEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProviderEventId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProviderEventId")
+                        .IsUnique();
+
+                    b.ToTable("BillingWebhookEvents");
                 });
 
             modelBuilder.Entity("FiscalGuard.Domain.Company", b =>
@@ -438,6 +525,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<string>("EvidenceType")
+                        .HasColumnType("text");
+
                     b.Property<string>("ExternalKey")
                         .IsRequired()
                         .HasColumnType("text");
@@ -447,6 +537,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Recommendation")
+                        .HasColumnType("text");
 
                     b.Property<int>("Severity")
                         .HasColumnType("integer");
@@ -474,17 +567,14 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("AssignedToUserId")
                         .HasColumnType("uuid");
 
-                    b.Property<string>("Decision")
-                        .HasColumnType("text");
-
-                    b.Property<DateTimeOffset?>("DueAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Decision")
+                        .HasColumnType("text");
 
                     b.Property<string>("DeduplicationKey")
                         .IsRequired()
@@ -495,6 +585,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset>("DetectedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DueAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("EvidenceType")
@@ -542,9 +635,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.HasIndex("OrganizationId", "DeduplicationKey")
                         .IsUnique();
 
-                    b.HasIndex("OrganizationId", "Status");
-
                     b.HasIndex("OrganizationId", "DueAt");
+
+                    b.HasIndex("OrganizationId", "Status");
 
                     b.ToTable("FiscalIssues");
                 });
@@ -555,27 +648,27 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid?>("ActorUserId")
-                        .HasColumnType("uuid");
-
                     b.Property<string>("Action")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<Guid>("FiscalIssueId")
+                    b.Property<Guid?>("ActorUserId")
                         .HasColumnType("uuid");
 
-                    b.Property<DateTimeOffset?>("NewDueAt")
+                    b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FiscalIssueId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid?>("NewAssigneeUserId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("NewDecision")
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("NewDueAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("NewStatus")
                         .HasColumnType("integer");
@@ -586,14 +679,14 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
-                    b.Property<DateTimeOffset?>("PreviousDueAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<Guid?>("PreviousAssigneeUserId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("PreviousDecision")
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("PreviousDueAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("PreviousStatus")
                         .HasColumnType("integer");
@@ -734,6 +827,9 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("BillingCustomerId")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -742,9 +838,6 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
-
-                    b.Property<string>("BillingCustomerId")
-                        .HasColumnType("text");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -925,12 +1018,12 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("SessionId")
-                        .HasColumnType("uuid");
-
                     b.Property<DateTimeOffset?>("RevokedAt")
                         .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("TokenHash")
                         .IsRequired()
@@ -1092,6 +1185,104 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.ToTable("RegulatoryMatches");
                 });
 
+            modelBuilder.Entity("FiscalGuard.Domain.RegulatoryMatchObservation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MatchedTerms")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("RegulatoryDocumentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RegulatoryRadarRunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId");
+
+                    b.HasIndex("RegulatoryDocumentId");
+
+                    b.HasIndex("OrganizationId", "CompanyId", "RegulatoryRadarRunId");
+
+                    b.HasIndex("RegulatoryRadarRunId", "RegulatoryDocumentId", "CompanyId")
+                        .IsUnique();
+
+                    b.ToTable("RegulatoryMatchObservations");
+                });
+
+            modelBuilder.Entity("FiscalGuard.Domain.RegulatoryRadarRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("CompanyMatches")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DocumentsEvaluated")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("FromCache")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SnapshotJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("SourceDataGeneratedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Success")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "StartedAt");
+
+                    b.ToTable("RegulatoryRadarRuns");
+                });
+
             modelBuilder.Entity("FiscalGuard.Domain.RegulatorySourceRun", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1157,23 +1348,23 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("CancellationRequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset?>("EndsAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateTimeOffset?>("CancellationRequestedAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<Guid>("OrganizationId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("PlanId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("PastDueSince")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("ProviderSubscriptionId")
                         .HasColumnType("text");
@@ -1350,6 +1541,33 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                     b.Navigation("RegulatoryDocument");
                 });
 
+            modelBuilder.Entity("FiscalGuard.Domain.RegulatoryMatchObservation", b =>
+                {
+                    b.HasOne("FiscalGuard.Domain.Company", "Company")
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FiscalGuard.Domain.RegulatoryDocument", "RegulatoryDocument")
+                        .WithMany()
+                        .HasForeignKey("RegulatoryDocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FiscalGuard.Domain.RegulatoryRadarRun", "RegulatoryRadarRun")
+                        .WithMany("Observations")
+                        .HasForeignKey("RegulatoryRadarRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Company");
+
+                    b.Navigation("RegulatoryDocument");
+
+                    b.Navigation("RegulatoryRadarRun");
+                });
+
             modelBuilder.Entity("FiscalGuard.Domain.Subscription", b =>
                 {
                     b.HasOne("FiscalGuard.Domain.Plan", "Plan")
@@ -1359,6 +1577,11 @@ namespace FiscalGuard.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Plan");
+                });
+
+            modelBuilder.Entity("FiscalGuard.Domain.RegulatoryRadarRun", b =>
+                {
+                    b.Navigation("Observations");
                 });
 #pragma warning restore 612, 618
         }

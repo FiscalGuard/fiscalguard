@@ -1,16 +1,22 @@
 using FiscalGuard.Application;
 using FiscalGuard.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace FiscalGuard.Infrastructure.Services;
 
 public sealed class AuditService(
     FiscalGuardDbContext db,
-    ICurrentUserContext currentUser) : IAuditService
+    ICurrentUserContext currentUser,
+    IConfiguration configuration) : IAuditService
 {
     public async Task<CompanyAuditDto?> GetCompanyAsync(Guid companyId, CancellationToken cancellationToken)
     {
         var organizationId = currentUser.OrganizationId;
+        var minimumRegulatoryMatchScore = Math.Clamp(
+            int.TryParse(configuration["RegulatoryRadar:MinimumCompanyMatchScore"], out var configuredMinimumScore) ? configuredMinimumScore : 60,
+            1,
+            100);
 
         var companies = await db.Companies
             .AsNoTracking()
@@ -32,8 +38,14 @@ public sealed class AuditService(
                 x.MainCnaeDescription,
                 x.OperationalSegment,
                 x.FiscalProfile,
-                x.LastConsultedAt))
+                x.LastConsultedAt,
+                x.CreatedAt))
             .ToListAsync(cancellationToken);
+
+        if (companies.Count == 0)
+        {
+            return null;
+        }
 
         var companyIds = companies.Select(x => x.Id).ToList();
 
@@ -58,25 +70,46 @@ public sealed class AuditService(
                     .Select(member => member.User!.Name).FirstOrDefault(),
                 x.DueAt,
                 x.Decision,
-                x.Notes))
+                x.Notes,
+                x.ResolvedAt,
+                x.CreatedAt))
             .ToListAsync(cancellationToken);
 
-        var regulatoryMatches = await db.RegulatoryMatches
+        var latestSuccessfulRunId = await db.RegulatoryRadarRuns
             .AsNoTracking()
-            .Where(x => x.OrganizationId == organizationId && companyIds.Contains(x.CompanyId))
-            .OrderByDescending(x => x.Score)
-            .ThenByDescending(x => x.RegulatoryDocument!.PresentedAt ?? x.RegulatoryDocument.CapturedAt)
-            .Select(x => new RegulatoryMatchProjection(
-                x.CompanyId,
-                x.Score,
-                x.Reason,
-                x.MatchedTerms,
-                x.RegulatoryDocument!.Title,
-                x.RegulatoryDocument.SourceName,
-                x.RegulatoryDocument.ImpactLevel,
-                x.RegulatoryDocument.SuggestedAction,
-                x.RegulatoryDocument.SourceUrl))
-            .ToListAsync(cancellationToken);
+            .Where(x => x.OrganizationId == organizationId)
+            .OrderByDescending(x => x.StartedAt)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        List<RegulatoryMatchProjection> regulatoryMatches = [];
+        if (latestSuccessfulRunId is not null)
+        {
+            regulatoryMatches = await db.RegulatoryMatchObservations
+                .AsNoTracking()
+                .Where(x => x.OrganizationId == organizationId && x.RegulatoryRadarRunId == latestSuccessfulRunId && companyIds.Contains(x.CompanyId))
+                .OrderByDescending(x => x.Score)
+                .ThenByDescending(x => x.RegulatoryDocument!.PresentedAt ?? x.RegulatoryDocument.CapturedAt)
+                .Select(x => new RegulatoryMatchProjection(
+                    x.CompanyId,
+                    x.Score,
+                    x.Reason,
+                    x.MatchedTerms,
+                    x.RegulatoryDocument!.Title,
+                    x.RegulatoryDocument.SourceName,
+                    x.RegulatoryDocument.ImpactLevel,
+                    x.RegulatoryDocument.SuggestedAction,
+                    x.RegulatoryDocument.SourceUrl))
+                .ToListAsync(cancellationToken);
+            regulatoryMatches = regulatoryMatches.Where(x => x.Score >= minimumRegulatoryMatchScore).ToList();
+        }
+
+        var companyMonitoring = await BuildCompanyMonitoringAsync(
+            companies[0].Id,
+            companies[0].CreatedAt,
+            issues,
+            organizationId,
+            cancellationToken);
 
         var issuesByCompany = issues.GroupBy(x => x.CompanyId).ToDictionary(x => x.Key, x => x.ToList());
         var matchesByCompany = regulatoryMatches.GroupBy(x => x.CompanyId).ToDictionary(x => x.Key, x => x.ToList());
@@ -90,7 +123,7 @@ public sealed class AuditService(
                 companyMatches ??= [];
 
                 var openCompanyIssues = companyIssues.Where(x => IsOpen(x.Status)).ToList();
-                var recommendations = BuildRecommendations(company, openCompanyIssues, companyMatches);
+                var recommendations = BuildRecommendations(company, openCompanyIssues, companyMatches, minimumRegulatoryMatchScore);
                 var complianceStatus = ResolveComplianceStatus(company, openCompanyIssues);
                 return new CompanyAuditDto(
                     company.Id,
@@ -112,6 +145,8 @@ public sealed class AuditService(
                     openCompanyIssues.Count,
                     openCompanyIssues.Count(x => x.Severity == IssueSeverity.Critical),
                     companyMatches.Count,
+                    minimumRegulatoryMatchScore,
+                    companyMonitoring,
                     BuildComplianceSummary(company, companyIssues, companyMatches),
                     recommendations.FirstOrDefault()?.SuggestedAction ?? "Manter monitoramento periódico e registrar próxima revisão da carteira.",
                     recommendations,
@@ -124,13 +159,151 @@ public sealed class AuditService(
             .ThenByDescending(x => x.OpenIssues)
             .ToList();
 
-        return auditedCompanies.SingleOrDefault();
+        if (auditedCompanies.Count == 0)
+        {
+            return null;
+        }
+
+        return auditedCompanies.Single();
+    }
+
+    public async Task<IReadOnlyList<CompanyRegulatoryHistoryDto>> GetRegulatoryHistoryAsync(Guid companyId, CancellationToken cancellationToken)
+    {
+        var organizationId = currentUser.OrganizationId;
+        var companyCreatedAt = await db.Companies
+            .AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.Id == companyId)
+            .Select(x => (DateTimeOffset?)x.CreatedAt)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (companyCreatedAt is null)
+        {
+            return [];
+        }
+
+        var runs = await db.RegulatoryRadarRuns
+            .AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.StartedAt >= companyCreatedAt)
+            .OrderByDescending(x => x.StartedAt)
+            .Select(x => new
+            {
+                x.Id,
+                x.StartedAt,
+                x.SourceDataGeneratedAt,
+                x.FromCache,
+                x.Success,
+                x.DocumentsEvaluated,
+                x.Error
+            })
+            .ToListAsync(cancellationToken);
+
+        var runIds = runs.Select(x => x.Id).ToList();
+        var observations = await db.RegulatoryMatchObservations
+            .AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.CompanyId == companyId && runIds.Contains(x.RegulatoryRadarRunId))
+            .OrderByDescending(x => x.Score)
+            .Select(x => new
+            {
+                x.RegulatoryRadarRunId,
+                Matter = new CompanyRegulatoryMatterDto(
+                x.RegulatoryDocument!.Title,
+                x.RegulatoryDocument.Summary,
+                x.RegulatoryDocument.SourceName,
+                x.RegulatoryDocument.SourceType,
+                x.RegulatoryDocument.SourceUrl,
+                x.RegulatoryDocument.Theme,
+                x.RegulatoryDocument.ImpactLevel,
+                x.Score,
+                x.Reason,
+                x.MatchedTerms,
+                x.RegulatoryDocument.SuggestedAction)
+            })
+            .ToListAsync(cancellationToken);
+
+        var mattersByRun = observations.GroupBy(x => x.RegulatoryRadarRunId)
+            .ToDictionary(group => group.Key, group => (IReadOnlyList<CompanyRegulatoryMatterDto>)group.Select(x => x.Matter).ToList());
+        return runs.Select(run => new CompanyRegulatoryHistoryDto(
+            run.Id,
+            run.StartedAt,
+            run.SourceDataGeneratedAt,
+            run.FromCache,
+            run.Success,
+            run.DocumentsEvaluated,
+            run.Error,
+            mattersByRun.GetValueOrDefault(run.Id, [])))
+            .ToList();
+    }
+
+    private async Task<CompanyMonitoringAnalytics> BuildCompanyMonitoringAsync(
+        Guid companyId,
+        DateTimeOffset companyCreatedAt,
+        IReadOnlyList<IssueProjection> issues,
+        Guid organizationId,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var currentMonth = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        var firstMonth = currentMonth.AddMonths(-5);
+        var totalConsultations = await db.FiscalConsultations.CountAsync(
+            x => x.OrganizationId == organizationId && x.CompanyId == companyId,
+            cancellationToken);
+        var successfulConsultations = await db.FiscalConsultations.CountAsync(
+            x => x.OrganizationId == organizationId && x.CompanyId == companyId && x.Success,
+            cancellationToken);
+        var recentConsultations = await db.FiscalConsultations.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.CompanyId == companyId && x.CreatedAt >= firstMonth)
+            .Select(x => x.CreatedAt)
+            .ToListAsync(cancellationToken);
+        var recentRadarRuns = await db.RegulatoryRadarRuns.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.StartedAt >= companyCreatedAt && x.StartedAt >= firstMonth)
+            .Select(x => x.StartedAt)
+            .ToListAsync(cancellationToken);
+        var lastRadarRunAt = await db.RegulatoryRadarRuns.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.StartedAt >= companyCreatedAt)
+            .OrderByDescending(x => x.StartedAt)
+            .Select(x => (DateTimeOffset?)x.StartedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        var recentAssociations = await db.RegulatoryMatchObservations.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.CompanyId == companyId && x.CreatedAt >= firstMonth)
+            .Select(x => x.CreatedAt)
+            .ToListAsync(cancellationToken);
+        var uniqueMatters = await db.RegulatoryMatchObservations.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.CompanyId == companyId)
+            .Select(x => x.RegulatoryDocumentId)
+            .Distinct()
+            .CountAsync(cancellationToken);
+
+        var monthlyActivity = Enumerable.Range(0, 6)
+            .Select(offset => currentMonth.AddMonths(offset - 5))
+            .Select(month => new DashboardMonthActivity(
+                month.Year,
+                month.Month,
+                recentConsultations.Count(x => x >= month && x < month.AddMonths(1)),
+                issues.Count(x => x.DetectedAt >= month && x.DetectedAt < month.AddMonths(1)),
+                issues.Count(x => x.ResolvedAt >= month && x.ResolvedAt < month.AddMonths(1)),
+                recentAssociations.Count(x => x >= month && x < month.AddMonths(1)),
+                recentRadarRuns.Count(x => x >= month && x < month.AddMonths(1))))
+            .ToList();
+
+        return new CompanyMonitoringAnalytics(
+            totalConsultations,
+            successfulConsultations,
+            totalConsultations - successfulConsultations,
+            issues.Count(x => x.Status == IssueStatus.Open),
+            issues.Count(x => x.Status == IssueStatus.InReview),
+            issues.Count(x => x.Status == IssueStatus.Reopened),
+            issues.Count(x => x.Status == IssueStatus.Resolved),
+            issues.Count(x => x.Status == IssueStatus.Ignored),
+            issues.Count(x => x.Severity == IssueSeverity.Critical && IsOpen(x.Status)),
+            uniqueMatters,
+            lastRadarRunAt,
+            monthlyActivity);
     }
 
     private static IReadOnlyList<AuditRecommendationDto> BuildRecommendations(
         CompanyProjection company,
         IReadOnlyList<IssueProjection> issues,
-        IReadOnlyList<RegulatoryMatchProjection> regulatoryMatches)
+        IReadOnlyList<RegulatoryMatchProjection> regulatoryMatches,
+        int minimumRegulatoryMatchScore)
     {
         var recommendations = issues
             .Take(4)
@@ -145,8 +318,7 @@ public sealed class AuditService(
             .ToList();
 
         recommendations.AddRange(regulatoryMatches
-            .Where(match => match.Score >= 50)
-            .Take(2)
+            .Where(match => match.Score >= minimumRegulatoryMatchScore)
             .Select(match => new AuditRecommendationDto(
                 match.Score >= 80 ? "Alta" : "Média",
                 match.Title,
@@ -284,7 +456,8 @@ public sealed class AuditService(
         string? MainCnaeDescription,
         string? OperationalSegment,
         string? FiscalProfile,
-        DateTimeOffset? LastConsultedAt);
+        DateTimeOffset? LastConsultedAt,
+        DateTimeOffset CreatedAt);
 
     private sealed record IssueProjection(
         Guid Id,
@@ -301,7 +474,9 @@ public sealed class AuditService(
         string? AssignedToName,
         DateTimeOffset? DueAt,
         string? Decision,
-        string? Notes);
+        string? Notes,
+        DateTimeOffset? ResolvedAt,
+        DateTimeOffset CreatedAt);
 
     private sealed record RegulatoryMatchProjection(
         Guid CompanyId,

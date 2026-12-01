@@ -17,6 +17,14 @@ body {
   @apply w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-fiscal-blue/20 transition focus:border-fiscal-blue focus:ring-4;
 }
 
+.field-label {
+  @apply block min-w-0 text-sm font-medium leading-5 text-slate-700;
+}
+
+.field-input {
+  @apply block w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm leading-5 text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-fiscal-blue focus:ring-4 focus:ring-fiscal-blue/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500;
+}
+
 .btn-primary {
   @apply inline-flex items-center justify-center gap-2 rounded-md bg-fiscal-navy px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-fiscal-blue;
 }

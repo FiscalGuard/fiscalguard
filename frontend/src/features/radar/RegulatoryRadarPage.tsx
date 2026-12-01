@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { api } from '../../services/api';
 import type { RegulatoryRadarSummary, RegulatoryTaxonomySummary } from '../../types/api';
-import { riskClass } from '../../utils/status';
+import { impactLabel, riskClass } from '../../utils/status';
 
 export function RegulatoryRadarPage() {
   const [data, setData] = useState<RegulatoryRadarSummary | null>(null);
@@ -71,15 +71,16 @@ export function RegulatoryRadarPage() {
 
       <section className="rounded-md border border-blue-100 bg-blue-50 p-4 text-sm text-fiscal-navy">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>
-            Radar atualizado em {new Date(data.generatedAt).toLocaleString('pt-BR')}
-            {data.fromCache && data.cachedUntil ? `, usando cache válido até ${new Date(data.cachedUntil).toLocaleTimeString('pt-BR')}` : ', consultando as fontes oficiais nesta atualização'}.
-          </span>
+          {/* <span>
+            {data.hasSnapshot === false
+              ? 'Nenhuma coleta foi salva para esta carteira. O radar será preenchido pela rotina automática ou por uma atualização manual.'
+              : `Última coleta em ${new Date(data.generatedAt).toLocaleString('pt-BR')}${data.fromCache && data.cachedUntil ? `; cache válido até ${new Date(data.cachedUntil).toLocaleTimeString('pt-BR')}` : ''}.`}
+          </span> */}
+          <p className="mt-2 leading-6 text-slate-600">{data.matchingModel}</p>
           <span className="inline-flex items-center gap-2 rounded-md bg-white px-3 py-1 text-xs font-semibold text-fiscal-blue">
             <Activity size={14} /> Motor auditável
           </span>
         </div>
-        <p className="mt-2 leading-6 text-slate-600">{data.matchingModel}</p>
       </section>
 
       <section className="rounded-md border border-slate-200 bg-white p-5 shadow-sm">
@@ -171,7 +172,7 @@ export function RegulatoryRadarPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`rounded-md px-2 py-1 text-xs font-semibold ${riskClass(alert.impactLevel)}`}>{alert.impactLevel}</span>
+                  <span className={`rounded-md px-2 py-1 text-xs font-semibold ${riskClass(alert.impactLevel)}`}>{impactLabel(alert.impactLevel)}</span>
                   <span className="rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-fiscal-blue">{alert.theme}</span>
                   <span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">{alert.sourceType}</span>
                 </div>

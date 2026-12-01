@@ -24,6 +24,7 @@ public sealed record CompanySummary(
     FiscalStatus FiscalStatus,
     CompanyStatus Status,
     DateTimeOffset? LastConsultedAt,
+    DateTimeOffset? NextConsultationAt,
     int OpenIssues,
     int RiskScore,
     string RiskLevel);
@@ -71,7 +72,15 @@ public sealed record FiscalConsultationDto(
     FiscalStatus NormalizedStatus,
     string? Error,
     long DurationMs,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    IReadOnlyList<FiscalConsultationFindingDto> Findings);
+
+public sealed record FiscalConsultationFindingDto(
+    string Title,
+    string? Description,
+    IssueSeverity Severity,
+    string? Recommendation,
+    string? EvidenceType);
 
 public sealed record CompanyImportResult(
     int TotalRows,

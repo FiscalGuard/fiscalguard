@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../services/api';
 import type { FiscalIssue, FiscalIssueDetails, IssueStatus, OrganizationUser } from '../../types/api';
-import { severityClass } from '../../utils/status';
+import { severityClass, severityLabel } from '../../utils/status';
 
 const statusOptions: { value: IssueStatus | ''; label: string }[] = [
   { value: '', label: 'Todos os status' },
@@ -93,7 +93,7 @@ export function IssuesPage() {
           return <article key={issue.id} className="overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm">
             <button type="button" onClick={() => void openCase(issue.id)} className="flex w-full flex-wrap items-start justify-between gap-3 p-4 text-left hover:bg-slate-50">
               <span className="min-w-0"><span className="block font-semibold text-fiscal-ink">{issue.title}</span><span className="mt-1 block text-sm text-slate-500">{issue.companyName} · detectado em {new Date(issue.detectedAt).toLocaleDateString('pt-BR')}</span><span className="mt-2 block text-sm leading-6 text-slate-600">{issue.description}</span></span>
-              <span className="flex shrink-0 flex-wrap items-center gap-2"><span className={`rounded-md px-2 py-1 text-xs font-semibold ${severityClass(issue.severity)}`}>{issue.severity}</span><span className={`rounded-md px-2 py-1 text-xs font-semibold ${overdue ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-700'}`}>{overdue ? 'Prazo vencido' : statusLabel(issue.status)}</span></span>
+              <span className="flex shrink-0 flex-wrap items-center gap-2"><span className={`rounded-md px-2 py-1 text-xs font-semibold ${severityClass(issue.severity)}`}>{severityLabel(issue.severity)}</span><span className={`rounded-md px-2 py-1 text-xs font-semibold ${overdue ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-700'}`}>{overdue ? 'Prazo vencido' : statusLabel(issue.status)}</span></span>
             </button>
             <div className="grid gap-2 border-t border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 sm:grid-cols-3"><span>Responsável: <strong>{issue.assignedToName || 'Não atribuído'}</strong></span><span>Prazo: <strong>{issue.dueAt ? new Date(issue.dueAt).toLocaleDateString('pt-BR') : 'Não definido'}</strong></span><span>Decisão: <strong>{issue.decision || 'Pendente de análise'}</strong></span></div>
             {expanded === issue.id && <div className="space-y-4 border-t border-slate-200 p-4">

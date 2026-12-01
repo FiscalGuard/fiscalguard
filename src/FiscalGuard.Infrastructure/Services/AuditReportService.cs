@@ -67,6 +67,240 @@ public sealed class AuditReportService(
         }).GeneratePdf();
     }
 
+    public async Task<byte[]> GenerateConsultationReportAsync(Guid companyId, Guid consultationId, CancellationToken cancellationToken)
+    {
+        var consultation = await db.FiscalConsultations.AsNoTracking()
+            .Where(x => x.Id == consultationId && x.CompanyId == companyId && x.OrganizationId == currentUser.OrganizationId)
+            .Select(x => new
+            {
+                x.Id,
+                x.Provider,
+                x.Success,
+                x.NormalizedStatus,
+                x.Error,
+                x.DurationMs,
+                x.CreatedAt,
+                CompanyName = x.Company!.LegalName,
+                x.Company.Cnpj
+            })
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new ResourceNotFoundException("Execução não encontrada nesta empresa e carteira.");
+
+        var findings = await db.FiscalConsultationItems.AsNoTracking()
+            .Where(x => x.FiscalConsultationId == consultation.Id && x.OrganizationId == currentUser.OrganizationId)
+            .OrderByDescending(x => x.Severity)
+            .ThenBy(x => x.CreatedAt)
+            .Select(x => new { x.Title, x.Description, x.Severity, x.Recommendation, x.EvidenceType })
+            .ToListAsync(cancellationToken);
+        var organization = await db.Organizations.AsNoTracking()
+            .Where(x => x.Id == currentUser.OrganizationId)
+            .Select(x => x.Name)
+            .SingleAsync(cancellationToken);
+        var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "fiscalguard-logo.jpeg");
+        var logo = File.Exists(logoPath) ? await File.ReadAllBytesAsync(logoPath, cancellationToken) : [];
+        var emittedAt = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3));
+        var consultedAt = consultation.CreatedAt.ToOffset(TimeSpan.FromHours(-3));
+
+        return Document.Create(document =>
+        {
+            document.Page(page =>
+            {
+                page.Size(PageSizes.A4);
+                page.MarginHorizontal(42);
+                page.MarginVertical(38);
+                page.DefaultTextStyle(style => style.FontFamily("Lato").FontSize(9).FontColor(Ink));
+                page.Header().Element(header => ComposeHeader(header, logo, organization));
+                page.Content().PaddingTop(20).Column(column =>
+                {
+                    column.Spacing(12);
+                    column.Item().Column(title =>
+                    {
+                        title.Item().Text("REGISTRO DE VERIFICAÇÃO FISCAL").FontSize(18).Bold().FontColor(Navy);
+                        title.Item().PaddingTop(4).Text($"Gerado em {emittedAt:dd/MM/yyyy 'às' HH:mm} (Brasília)").FontSize(8).FontColor(Muted);
+                    });
+                    column.Item().Background("F3F7FB").Border(1).BorderColor(Line).Padding(14).Column(summary =>
+                    {
+                        summary.Item().Text(consultation.CompanyName).FontSize(13).Bold().FontColor(Navy);
+                        summary.Item().PaddingTop(3).Text($"CNPJ {FormatCnpj(consultation.Cnpj)}").FontSize(9).FontColor(Muted);
+                        summary.Item().PaddingTop(10).Row(row =>
+                        {
+                            row.RelativeItem().Element(cell => KeyValue(cell, "EXECUÇÃO", consultedAt.ToString("dd/MM/yyyy HH:mm:ss")));
+                            row.RelativeItem().Element(cell => KeyValue(cell, "RESULTADO", consultation.Success ? "Consulta concluída" : "Falha na consulta"));
+                            row.RelativeItem().Element(cell => KeyValue(cell, "SITUAÇÃO", FiscalStatusLabel(consultation.NormalizedStatus)));
+                        });
+                        summary.Item().PaddingTop(8).Text($"Fonte: {consultation.Provider}    |    Duração: {consultation.DurationMs:N0} ms    |    Avisos registrados: {findings.Count}")
+                            .FontSize(8).FontColor(Muted);
+                    });
+
+                    column.Item().Row(row =>
+                    {
+                        row.ConstantItem(28).Text("01").FontSize(9).Bold().FontColor(Blue);
+                        row.RelativeItem().Text("Sinais registrados nesta execução").FontSize(12).Bold().FontColor(Navy);
+                    });
+                    column.Item().LineHorizontal(1).LineColor(Line);
+
+                    if (findings.Count == 0)
+                    {
+                        column.Item().Background("F8FAFC").Border(1).BorderColor(Line).Padding(12)
+                            .Text(consultation.Success
+                                ? "Nenhum aviso foi registrado nesta execução. Isso não equivale a uma certidão fiscal nem confirma ausência de débitos ou obrigações pendentes."
+                                : "A consulta não retornou sinais fiscais porque a fonte apresentou uma falha. Consulte o detalhe do erro e tente novamente na próxima rotina.")
+                            .FontSize(9).LineHeight(1.4f);
+                    }
+
+                    foreach (var finding in findings)
+                    {
+                        column.Item().Border(1).BorderColor(Line).Padding(11).Column(item =>
+                        {
+                            item.Item().Row(row =>
+                            {
+                                row.RelativeItem().Text(finding.Title).FontSize(10).Bold().FontColor(Navy);
+                                row.AutoItem().Text(SeverityLabel(finding.Severity).ToUpperInvariant()).FontSize(7).SemiBold().FontColor(Blue);
+                            });
+                            if (!string.IsNullOrWhiteSpace(finding.Description))
+                                item.Item().PaddingTop(5).Text(finding.Description).FontSize(9).LineHeight(1.35f);
+                            if (!string.IsNullOrWhiteSpace(finding.Recommendation))
+                                item.Item().PaddingTop(5).Text(text =>
+                                {
+                                    text.Span("Ação sugerida: ").SemiBold();
+                                    text.Span(finding.Recommendation);
+                                });
+                            if (!string.IsNullOrWhiteSpace(finding.EvidenceType))
+                                item.Item().PaddingTop(4).Text($"Natureza da evidência: {finding.EvidenceType}").FontSize(8).FontColor(Muted);
+                        });
+                    }
+
+                    if (!consultation.Success && !string.IsNullOrWhiteSpace(consultation.Error))
+                    {
+                        column.Item().Background("FFF7ED").Border(1).BorderColor("FED7AA").Padding(10).Text(text =>
+                        {
+                            text.Span("Detalhe informado pela integração: ").SemiBold().FontSize(8).FontColor("9A3412");
+                            text.Span(consultation.Error).FontSize(8).FontColor("9A3412");
+                        });
+                    }
+
+                    column.Item().PaddingTop(4).Border(1).BorderColor(Line).Padding(9).Text(
+                        "Documento de auditoria do processamento registrado pelo FiscalGuard. Os sinais refletem os dados retornados pela fonte identificada na data da execução. Este documento não é certidão fiscal, não comprova inexistência de débitos e não substitui a validação nos canais oficiais.")
+                        .FontSize(8).FontColor(Muted).LineHeight(1.35f);
+                });
+                page.Footer().PaddingTop(10).BorderTop(1).BorderColor(Line).Row(row =>
+                {
+                    row.RelativeItem().Text("FiscalGuard Tech  |  Registro auditável de execução").FontSize(8).FontColor(Muted);
+                    row.AutoItem().Text(text =>
+                    {
+                        text.Span("Página ").FontSize(8).FontColor(Muted);
+                        text.CurrentPageNumber().FontSize(8).FontColor(Muted);
+                        text.Span(" de ").FontSize(8).FontColor(Muted);
+                        text.TotalPages().FontSize(8).FontColor(Muted);
+                    });
+                });
+            });
+        }).GeneratePdf();
+    }
+
+    public async Task<byte[]> GenerateRegulatoryRunReportAsync(Guid companyId, Guid runId, CancellationToken cancellationToken)
+    {
+        var company = await db.Companies.AsNoTracking()
+            .Where(x => x.Id == companyId && x.OrganizationId == currentUser.OrganizationId)
+            .Select(x => new { x.LegalName, x.TradeName, x.Cnpj })
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new ResourceNotFoundException("Empresa não encontrada nesta carteira.");
+        var run = (await auditService.GetRegulatoryHistoryAsync(companyId, cancellationToken))
+            .SingleOrDefault(x => x.RunId == runId)
+            ?? throw new ResourceNotFoundException("Execução do radar não encontrada nesta empresa.");
+        var organizationName = await db.Organizations.AsNoTracking()
+            .Where(x => x.Id == currentUser.OrganizationId)
+            .Select(x => x.Name)
+            .SingleAsync(cancellationToken);
+        var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "fiscalguard-logo.jpeg");
+        var logo = File.Exists(logoPath) ? await File.ReadAllBytesAsync(logoPath, cancellationToken) : [];
+        var emittedAt = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(-3));
+        var executedAt = run.ExecutedAt.ToOffset(TimeSpan.FromHours(-3));
+
+        return Document.Create(document =>
+        {
+            document.Page(page =>
+            {
+                page.Size(PageSizes.A4);
+                page.MarginHorizontal(42);
+                page.MarginVertical(38);
+                page.DefaultTextStyle(style => style.FontFamily("Lato").FontSize(9).FontColor(Ink));
+                page.Header().Element(header => ComposeHeader(header, logo, organizationName));
+                page.Content().PaddingTop(20).Column(column =>
+                {
+                    column.Spacing(12);
+                    column.Item().Column(title =>
+                    {
+                        title.Item().Text("REGISTRO DE AUDITORIA DO RADAR REGULATÓRIO").FontSize(17).Bold().FontColor(Navy);
+                        title.Item().PaddingTop(4).Text($"Emitido em {emittedAt:dd/MM/yyyy 'às' HH:mm} (Brasília)").FontSize(8).FontColor(Muted);
+                    });
+                    column.Item().Background("F3F7FB").Border(1).BorderColor(Line).Padding(14).Column(summary =>
+                    {
+                        summary.Item().Text(company.LegalName).FontSize(13).Bold().FontColor(Navy);
+                        if (!string.IsNullOrWhiteSpace(company.TradeName)) summary.Item().PaddingTop(2).Text(company.TradeName).FontSize(9).FontColor(Muted);
+                        summary.Item().PaddingTop(3).Text($"CNPJ {FormatCnpj(company.Cnpj)}").FontSize(9).FontColor(Muted);
+                        summary.Item().PaddingTop(10).Row(row =>
+                        {
+                            row.RelativeItem().Element(cell => KeyValue(cell, "EXECUÇÃO", executedAt.ToString("dd/MM/yyyy HH:mm:ss")));
+                            row.RelativeItem().Element(cell => KeyValue(cell, "RESULTADO", run.Success ? "Concluída" : "Com falha"));
+                            row.RelativeItem().Element(cell => KeyValue(cell, "MATÉRIAS ASSOCIADAS", run.Matters.Count.ToString()));
+                        });
+                        summary.Item().PaddingTop(8).Text($"Base consultada: {(run.FromCache ? "cache atualizado em " : "fontes consultadas em ")}{run.SourceDataGeneratedAt.ToOffset(TimeSpan.FromHours(-3)):dd/MM/yyyy HH:mm:ss} (Brasília)")
+                            .FontSize(8).FontColor(Muted);
+                    });
+                    column.Item().Row(row =>
+                    {
+                        row.ConstantItem(28).Text("01").FontSize(9).Bold().FontColor(Blue);
+                        row.RelativeItem().Text("Matérias associadas ao perfil da empresa").FontSize(12).Bold().FontColor(Navy);
+                    });
+                    column.Item().LineHorizontal(1).LineColor(Line);
+
+                    if (run.Matters.Count == 0)
+                    {
+                        column.Item().Background("F8FAFC").Border(1).BorderColor(Line).Padding(12)
+                            .Text(run.Success
+                                ? "Nenhuma matéria foi relacionada ao perfil cadastrado nesta execução. O registro comprova a rodada do radar, mas não representa certidão ou parecer de ausência de impacto."
+                                : $"A execução não foi concluída. Motivo registrado: {run.Error ?? "indisponibilidade não detalhada pela fonte"}")
+                            .FontSize(9).LineHeight(1.4f);
+                    }
+
+                    foreach (var matter in run.Matters)
+                    {
+                        column.Item().Border(1).BorderColor(Line).Padding(11).Column(item =>
+                        {
+                            item.Item().Row(row =>
+                            {
+                                row.RelativeItem().Text(matter.Title).FontSize(10).Bold().FontColor(Navy);
+                                row.AutoItem().Text($"ADERÊNCIA {matter.Score}/100").FontSize(7).SemiBold().FontColor(Blue);
+                            });
+                            item.Item().PaddingTop(4).Text($"{matter.SourceName}  |  Tema: {matter.Theme}  |  Impacto: {matter.ImpactLevel}").FontSize(8).FontColor(Muted);
+                            item.Item().PaddingTop(6).Text(matter.Summary).FontSize(9).LineHeight(1.35f);
+                            item.Item().PaddingTop(6).Text(text => { text.Span("Relação identificada: ").SemiBold(); text.Span(matter.Reason); });
+                            item.Item().PaddingTop(3).Text(text => { text.Span("Sinais coincidentes: ").SemiBold(); text.Span(matter.MatchedTerms); });
+                            item.Item().PaddingTop(6).Text(text => { text.Span("Ação sugerida: ").SemiBold(); text.Span(matter.SuggestedAction); });
+                            item.Item().PaddingTop(4).Text(matter.SourceUrl).FontSize(7).FontColor(Blue);
+                        });
+                    }
+
+                    column.Item().PaddingTop(4).Border(1).BorderColor(Line).Padding(9).Text(
+                        "Este documento registra as matérias e os critérios de associação encontrados pelo FiscalGuard na execução indicada. A classificação é um sinal para triagem profissional, não uma conclusão jurídica ou tributária. Consulte a publicação oficial e valide o impacto concreto com o responsável contábil.")
+                        .FontSize(8).FontColor(Muted).LineHeight(1.35f);
+                });
+                page.Footer().PaddingTop(10).BorderTop(1).BorderColor(Line).Row(row =>
+                {
+                    row.RelativeItem().Text("FiscalGuard Tech  |  Registro auditável de execução").FontSize(8).FontColor(Muted);
+                    row.AutoItem().Text(text =>
+                    {
+                        text.Span("Página ").FontSize(8).FontColor(Muted);
+                        text.CurrentPageNumber().FontSize(8).FontColor(Muted);
+                        text.Span(" de ").FontSize(8).FontColor(Muted);
+                        text.TotalPages().FontSize(8).FontColor(Muted);
+                    });
+                });
+            });
+        }).GeneratePdf();
+    }
+
     private static void ComposeHeader(IContainer container, byte[] logo, string organization)
     {
         container.BorderBottom(2).BorderColor(Blue).PaddingBottom(12).Row(row =>
@@ -296,6 +530,26 @@ public sealed class AuditReportService(
         true => "Optante (indicador público)",
         false => "Não optante (indicador público)",
         _ => "Não informado"
+    };
+
+    private static string FiscalStatusLabel(FiscalStatus status) => status switch
+    {
+        FiscalStatus.Regular => "Regular",
+        FiscalStatus.Attention => "Atenção",
+        FiscalStatus.Irregular => "Irregular",
+        FiscalStatus.QueryError => "Falha na consulta",
+        FiscalStatus.DataUnavailable => "Dados indisponíveis",
+        FiscalStatus.Processing => "Em processamento",
+        _ => "Não consultada"
+    };
+
+    private static string SeverityLabel(IssueSeverity severity) => severity switch
+    {
+        IssueSeverity.Critical => "Crítica",
+        IssueSeverity.High => "Alta",
+        IssueSeverity.Medium => "Média",
+        IssueSeverity.Low => "Baixa",
+        _ => "Informativa"
     };
 
     private static string FormatCnpj(string value)

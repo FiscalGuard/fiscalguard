@@ -30,6 +30,8 @@ public sealed class FiscalGuardDbContext(DbContextOptions<FiscalGuardDbContext> 
     public DbSet<RegulatoryDocument> RegulatoryDocuments => Set<RegulatoryDocument>();
     public DbSet<RegulatorySourceRun> RegulatorySourceRuns => Set<RegulatorySourceRun>();
     public DbSet<RegulatoryMatch> RegulatoryMatches => Set<RegulatoryMatch>();
+    public DbSet<RegulatoryRadarRun> RegulatoryRadarRuns => Set<RegulatoryRadarRun>();
+    public DbSet<RegulatoryMatchObservation> RegulatoryMatchObservations => Set<RegulatoryMatchObservation>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -82,6 +84,10 @@ public sealed class FiscalGuardDbContext(DbContextOptions<FiscalGuardDbContext> 
         modelBuilder.Entity<RegulatorySourceRun>().Property(x => x.SourceName).HasMaxLength(180);
         modelBuilder.Entity<RegulatoryMatch>().HasIndex(x => new { x.OrganizationId, x.RegulatoryDocumentId, x.CompanyId }).IsUnique();
         modelBuilder.Entity<RegulatoryMatch>().HasIndex(x => new { x.OrganizationId, x.CompanyId });
+        modelBuilder.Entity<RegulatoryRadarRun>().HasIndex(x => new { x.OrganizationId, x.StartedAt });
+        modelBuilder.Entity<RegulatoryMatchObservation>().HasIndex(x => new { x.OrganizationId, x.CompanyId, x.RegulatoryRadarRunId });
+        modelBuilder.Entity<RegulatoryMatchObservation>().HasIndex(x => new { x.RegulatoryRadarRunId, x.RegulatoryDocumentId, x.CompanyId }).IsUnique();
+        modelBuilder.Entity<RegulatoryMatchObservation>().HasOne(x => x.RegulatoryRadarRun).WithMany(x => x.Observations).HasForeignKey(x => x.RegulatoryRadarRunId).OnDelete(DeleteBehavior.Cascade);
 
         SeedPlans(modelBuilder);
     }

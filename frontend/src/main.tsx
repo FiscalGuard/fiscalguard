@@ -12,7 +12,6 @@ import { CompanyDetailsPage } from './features/companies/CompanyDetailsPage';
 import { IssuesPage } from './features/issues/IssuesPage';
 import { AlertsPage } from './features/alerts/AlertsPage';
 import { RegulatoryRadarPage } from './features/radar/RegulatoryRadarPage';
-import { RegulatorySourcesPage } from './features/radar/RegulatorySourcesPage';
 import { UsersPage } from './features/users/UsersPage';
 import { SubscriptionPage } from './features/subscription/SubscriptionPage';
 import { SettingsPage } from './features/settings/SettingsPage';
@@ -38,7 +37,6 @@ const router = createBrowserRouter([
       { path: 'radar', element: <RegulatoryRadarPage /> },
       { path: 'auditoria', element: <Navigate to="/app/empresas" replace /> },
       { path: 'evidencias', element: <Navigate to="/app/empresas" replace /> },
-      { path: 'fontes', element: <RegulatorySourcesPage /> },
       { path: 'usuarios', element: <UsersPage /> },
       { path: 'assinatura', element: <SubscriptionPage /> },
       { path: 'configuracoes', element: <SettingsPage /> },

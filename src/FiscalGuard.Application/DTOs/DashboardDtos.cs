@@ -20,7 +20,31 @@ public sealed record DashboardSummary(
     IReadOnlyList<DashboardValueIndicator> ValueIndicators,
     string PlanName,
     int CnpjLimit,
-    int DaysRemaining);
+    int DaysRemaining,
+    DashboardPortfolioAnalytics Analytics);
+
+public sealed record DashboardPortfolioAnalytics(
+    int OpenIssues,
+    int InReviewIssues,
+    int ReopenedIssues,
+    int ResolvedIssues,
+    int IgnoredIssues,
+    int CriticalOpenIssues,
+    int UniqueRegulatoryMatters,
+    int UniqueCompanyMatterAssociations,
+    int RegulatoryExecutions,
+    int SuccessfulConsultations,
+    int FailedConsultations,
+    IReadOnlyList<DashboardMonthActivity> MonthlyActivity);
+
+public sealed record DashboardMonthActivity(
+    int Year,
+    int Month,
+    int Consultations,
+    int NewIssues,
+    int ResolvedIssues,
+    int RegulatoryAssociations,
+    int RegulatoryExecutions);
 
 public sealed record DashboardRiskCompany(
     Guid Id,

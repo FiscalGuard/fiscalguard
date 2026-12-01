@@ -1,4 +1,4 @@
-import { Bell, Building2, CreditCard, DatabaseZap, Gauge, LogOut, Newspaper, Settings, ShieldCheck, Users } from 'lucide-react';
+import { Bell, Building2, CreditCard, Gauge, LogOut, Newspaper, Settings, ShieldCheck, Users } from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { clearSession, getSession } from '../services/session';
 import { api } from '../services/api';
@@ -9,7 +9,6 @@ const items = [
   // { to: '/app/pendencias', label: 'Pendencias', icon: ClipboardList },
   { to: '/app/alertas', label: 'Alertas', icon: Bell },
   { to: '/app/radar', label: 'Radar regulatório', icon: Newspaper },
-  { to: '/app/fontes', label: 'Fontes oficiais', icon: DatabaseZap },
   { to: '/app/usuarios', label: 'Usuários', icon: Users },
   { to: '/app/assinatura', label: 'Plano', icon: CreditCard },
   { to: '/app/configuracoes', label: 'Configurações', icon: Settings }

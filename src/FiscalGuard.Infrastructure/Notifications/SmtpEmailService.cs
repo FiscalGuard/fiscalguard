@@ -12,14 +12,20 @@ public sealed class SmtpEmailService(IConfiguration configuration) : IEmailServi
         var host = configuration["Smtp:Host"] ?? throw new InvalidOperationException("SMTP host nao configurado.");
         var port = int.TryParse(configuration["Smtp:Port"], out var configuredPort) ? configuredPort : 587;
         var from = configuration["Smtp:From"] ?? configuration["Smtp:Username"] ?? throw new InvalidOperationException("SMTP remetente nao configurado.");
+        var fromName = configuration["Smtp:FromName"] ?? "FiscalGuard Tech";
         var username = configuration["Smtp:Username"];
         var password = configuration["Smtp:Password"];
         var enableSsl = !bool.TryParse(configuration["Smtp:EnableSsl"], out var ssl) || ssl;
 
-        using var message = new MailMessage(from, recipient, subject, content)
+        using var message = new MailMessage
         {
-            IsBodyHtml = false
+            From = new MailAddress(from, fromName),
+            Subject = subject,
+            Body = content,
+            IsBodyHtml = content.TrimStart().StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase)
+                || content.TrimStart().StartsWith("<html", StringComparison.OrdinalIgnoreCase)
         };
+        message.To.Add(new MailAddress(recipient));
         using var client = new SmtpClient(host, port)
         {
             EnableSsl = enableSsl

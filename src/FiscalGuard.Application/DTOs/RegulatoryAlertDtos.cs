@@ -46,7 +46,8 @@ public sealed record RegulatoryRadarSummary(
     int DocumentsStored,
     int MatchesStored,
     string MatchingModel,
-    IReadOnlyList<RegulatoryAlertDto> Alerts);
+    IReadOnlyList<RegulatoryAlertDto> Alerts,
+    bool HasSnapshot = true);
 
 public sealed record RegulatoryTaxonomySummary(
     DateTimeOffset GeneratedAt,

@@ -9,4 +9,7 @@ public sealed record AlertDto(
     AlertType Type,
     IssueSeverity Severity,
     bool IsRead,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    Guid? CompanyId,
+    Guid? FiscalIssueId,
+    IssueType? IssueType);

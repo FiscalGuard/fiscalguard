@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Net;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -21,11 +22,13 @@ public sealed class RegulatoryRadarService(
     ICurrentUserContext currentUser,
     IConfiguration configuration,
     IRegulatoryTaxonomyService regulatoryTaxonomy,
+    INotificationService notificationService,
     ILogger<RegulatoryRadarService> logger) : IRegulatoryRadarService
 {
     private static readonly SemaphoreSlim CacheLock = new(1, 1);
     private static RegulatoryRadarSummary? CachedSummary;
     private static DateTimeOffset CachedUntil;
+    private static int CachedLookbackDays;
 
     private static readonly string[] DefaultThemes =
     [
@@ -45,7 +48,50 @@ public sealed class RegulatoryRadarService(
         "iss"
     ];
 
-    public async Task<RegulatoryRadarSummary> GetLatestAsync(bool forceRefresh, CancellationToken cancellationToken)
+    public Task<RegulatoryRadarSummary> GetLatestAsync(bool forceRefresh, CancellationToken cancellationToken) =>
+        GetLatestForOrganizationAsync(
+            currentUser.OrganizationId,
+            forceRefresh,
+            persistCacheHit: false,
+            allowExternalFetch: forceRefresh,
+            cancellationToken);
+
+    public async Task<RegulatoryRadarSummary> RunForOrganizationAsync(Guid organizationId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await GetLatestForOrganizationAsync(organizationId, forceRefresh: false, persistCacheHit: true, allowExternalFetch: true, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            foreach (var entry in db.ChangeTracker.Entries()
+                         .Where(entry => entry.Entity is RegulatorySourceRun or RegulatoryDocument or RegulatoryMatch or RegulatoryRadarRun or RegulatoryMatchObservation)
+                         .ToList())
+            {
+                entry.State = EntityState.Detached;
+            }
+
+            db.RegulatoryRadarRuns.Add(new RegulatoryRadarRun
+            {
+                OrganizationId = organizationId,
+                StartedAt = DateTimeOffset.UtcNow,
+                FinishedAt = DateTimeOffset.UtcNow,
+                SourceDataGeneratedAt = DateTimeOffset.UtcNow,
+                FromCache = false,
+                Success = false,
+                Error = exception.Message
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    private async Task<RegulatoryRadarSummary> GetLatestForOrganizationAsync(
+        Guid organizationId,
+        bool forceRefresh,
+        bool persistCacheHit,
+        bool allowExternalFetch,
+        CancellationToken cancellationToken)
     {
         var configuredThemes = configuration
             .GetSection("RegulatoryRadar:Themes")
@@ -57,21 +103,70 @@ public sealed class RegulatoryRadarService(
         var themes = configuredThemes.Length > 0 ? configuredThemes : DefaultThemes;
         var baseUrl = configuration["RegulatoryRadar:CamaraBaseUrl"] ?? "https://dadosabertos.camara.leg.br/api/v2/";
         var senadoBaseUrl = configuration["RegulatoryRadar:SenadoBaseUrl"] ?? "https://legis.senado.leg.br/";
-        var days = int.TryParse(configuration["RegulatoryRadar:LookbackDays"], out var configuredDays) ? configuredDays : 1460;
-        var maxItems = int.TryParse(configuration["RegulatoryRadar:MaxItems"], out var configuredMax) ? configuredMax : 8;
+        var days = Math.Clamp(
+            int.TryParse(configuration["RegulatoryRadar:LookbackDays"], out var configuredDays) ? configuredDays : 30,
+            1,
+            365);
         var cacheMinutes = int.TryParse(configuration["RegulatoryRadar:CacheMinutes"], out var configuredCache) ? configuredCache : 30;
-
-        if (!forceRefresh && CachedSummary is not null && CachedUntil > DateTimeOffset.UtcNow)
+        if (!forceRefresh && CachedSummary is not null && CachedUntil > DateTimeOffset.UtcNow && CachedLookbackDays == days)
         {
-            return await EnrichWithPortfolioAsync(CachedSummary with { FromCache = true, CachedUntil = CachedUntil }, false, cancellationToken);
+            return await EnrichWithPortfolioAsync(CachedSummary with { FromCache = true, CachedUntil = CachedUntil }, organizationId, persistCacheHit, cancellationToken);
+        }
+
+        var persistedSummary = !forceRefresh
+            ? await LoadPersistedSnapshotAsync(organizationId, days, cacheMinutes, cancellationToken)
+            : null;
+        if (persistedSummary is not null &&
+            (persistedSummary.CachedUntil > DateTimeOffset.UtcNow || !allowExternalFetch))
+        {
+            var cachedSummary = persistedSummary with
+            {
+                FromCache = true,
+                CachedUntil = persistedSummary.CachedUntil
+            };
+            if (cachedSummary.CachedUntil > DateTimeOffset.UtcNow)
+            {
+                CachedSummary = ToSharedCache(cachedSummary);
+                CachedUntil = cachedSummary.CachedUntil!.Value;
+                CachedLookbackDays = days;
+            }
+
+            return await EnrichWithPortfolioAsync(cachedSummary, organizationId, persistCacheHit, cancellationToken);
+        }
+
+        if (!allowExternalFetch)
+        {
+            return await BuildEmptySummaryAsync(organizationId, themes, cancellationToken);
         }
 
         await CacheLock.WaitAsync(cancellationToken);
         try
         {
-            if (!forceRefresh && CachedSummary is not null && CachedUntil > DateTimeOffset.UtcNow)
+            if (!forceRefresh && CachedSummary is not null && CachedUntil > DateTimeOffset.UtcNow && CachedLookbackDays == days)
             {
-                return await EnrichWithPortfolioAsync(CachedSummary with { FromCache = true, CachedUntil = CachedUntil }, false, cancellationToken);
+                return await EnrichWithPortfolioAsync(CachedSummary with { FromCache = true, CachedUntil = CachedUntil }, organizationId, persistCacheHit, cancellationToken);
+            }
+
+            persistedSummary = !forceRefresh
+                ? await LoadPersistedSnapshotAsync(organizationId, days, cacheMinutes, cancellationToken)
+                : null;
+            if (persistedSummary is not null &&
+                (persistedSummary.CachedUntil > DateTimeOffset.UtcNow || !allowExternalFetch))
+            {
+                var cachedSummary = persistedSummary with { FromCache = true };
+                if (cachedSummary.CachedUntil > DateTimeOffset.UtcNow)
+                {
+                    CachedSummary = ToSharedCache(cachedSummary);
+                    CachedUntil = cachedSummary.CachedUntil!.Value;
+                    CachedLookbackDays = days;
+                }
+
+                return await EnrichWithPortfolioAsync(cachedSummary, organizationId, persistCacheHit, cancellationToken);
+            }
+
+            if (!allowExternalFetch)
+            {
+                return await BuildEmptySummaryAsync(organizationId, themes, cancellationToken);
             }
 
             using var client = new HttpClient
@@ -83,7 +178,7 @@ public sealed class RegulatoryRadarService(
             client.DefaultRequestHeaders.Accept.Clear();
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            var officialResult = await FetchOfficialFeedsAsync(themes, cancellationToken);
+            var officialResult = await FetchOfficialFeedsAsync(themes, days, cancellationToken);
             var diagnostics = officialResult.Diagnostics.ToList();
             var officialAlerts = officialResult.Alerts
                 .OrderByDescending(x => x.PresentedAt ?? DateTimeOffset.MinValue)
@@ -125,38 +220,16 @@ public sealed class RegulatoryRadarService(
             legislativeAlerts.AddRange(senadoResult.Alerts);
             diagnostics.Add(senadoResult.Diagnostic);
 
-            var officialSlots = Math.Min(4, maxItems);
-            var selectedOfficialAlerts = officialAlerts
+            var deduplicated = officialAlerts
+                .Concat(legislativeAlerts)
                 .GroupBy(x => x.Id)
-                .Select(x => x.First())
-                .Take(officialSlots)
-                .ToList();
-
-            var selectedSenadoAlerts = legislativeAlerts
-                .Where(x => x.Source == "Senado Federal")
-                .GroupBy(x => x.Id)
-                .Select(x => x.First())
-                .OrderByDescending(x => x.PresentedAt ?? DateTimeOffset.MinValue)
-                .Take(Math.Min(2, Math.Max(0, maxItems - selectedOfficialAlerts.Count)))
-                .ToList();
-
-            var selectedLegislativeAlerts = legislativeAlerts
-                .Where(x => x.Source != "Senado Federal")
-                .GroupBy(x => x.Id)
-                .Select(x => x.First())
-                .OrderByDescending(x => x.PresentedAt ?? DateTimeOffset.MinValue)
-                .Take(Math.Max(0, maxItems - selectedOfficialAlerts.Count - selectedSenadoAlerts.Count))
-                .ToList();
-
-            var deduplicated = selectedOfficialAlerts
-                .Concat(selectedSenadoAlerts)
-                .Concat(selectedLegislativeAlerts)
+                .Select(group => group.First())
                 .OrderByDescending(x => x.SourceType == "Notícia ou ato oficial")
                 .ThenByDescending(x => x.PresentedAt ?? DateTimeOffset.MinValue)
-                .Take(maxItems)
                 .ToList();
 
             CachedUntil = DateTimeOffset.UtcNow.AddMinutes(cacheMinutes);
+            CachedLookbackDays = days;
             CachedSummary = new RegulatoryRadarSummary(
                 DateTimeOffset.UtcNow,
                 "Receita Federal, Simples Nacional, Câmara dos Deputados e Senado Federal",
@@ -169,7 +242,7 @@ public sealed class RegulatoryRadarService(
                 "Regras auditáveis por tema, regime tributário, CNAE, UF/município e tags da empresa.",
                 deduplicated);
 
-            return await EnrichWithPortfolioAsync(CachedSummary, true, cancellationToken);
+            return await EnrichWithPortfolioAsync(CachedSummary, organizationId, true, cancellationToken);
         }
         finally
         {
@@ -177,8 +250,92 @@ public sealed class RegulatoryRadarService(
         }
     }
 
+    private async Task<RegulatoryRadarSummary?> LoadPersistedSnapshotAsync(
+        Guid organizationId,
+        int lookbackDays,
+        int cacheMinutes,
+        CancellationToken cancellationToken)
+    {
+        var json = await db.RegulatoryRadarRuns
+            .AsNoTracking()
+            .Where(run => run.OrganizationId == organizationId && run.SnapshotJson != null)
+            .OrderByDescending(run => run.StartedAt)
+            .Select(run => run.SnapshotJson)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            var snapshot = JsonSerializer.Deserialize<RegulatoryRadarSummary>(json);
+            if (snapshot is null)
+            {
+                return null;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var cutoff = now.AddDays(-lookbackDays);
+            var alerts = snapshot.Alerts
+                .Where(alert => alert.PresentedAt is not null && alert.PresentedAt >= cutoff && alert.PresentedAt <= now)
+                .ToList();
+            var diagnostics = snapshot.Diagnostics
+                .Select(diagnostic => diagnostic with
+                {
+                    DocumentsAccepted = alerts.Count(alert => string.Equals(alert.Source, diagnostic.SourceName, StringComparison.OrdinalIgnoreCase))
+                })
+                .ToList();
+            var cachedUntil = snapshot.CachedUntil ?? snapshot.GeneratedAt.AddMinutes(cacheMinutes);
+
+            return snapshot with
+            {
+                FromCache = true,
+                CachedUntil = cachedUntil,
+                Diagnostics = diagnostics,
+                Alerts = alerts,
+                HasSnapshot = true
+            };
+        }
+        catch (JsonException exception)
+        {
+            logger.LogWarning(exception, "Persisted regulatory radar snapshot is invalid for organization {OrganizationId}", organizationId);
+            return null;
+        }
+    }
+
+    private async Task<RegulatoryRadarSummary> BuildEmptySummaryAsync(
+        Guid organizationId,
+        IReadOnlyList<string> themes,
+        CancellationToken cancellationToken)
+    {
+        var documentsStored = await db.RegulatoryDocuments.CountAsync(x => x.OrganizationId == organizationId, cancellationToken);
+        var matchesStored = await db.RegulatoryMatches.CountAsync(x => x.OrganizationId == organizationId, cancellationToken);
+        return new RegulatoryRadarSummary(
+            DateTimeOffset.UtcNow,
+            "Receita Federal, Simples Nacional, Câmara dos Deputados e Senado Federal",
+            true,
+            null,
+            themes,
+            [],
+            documentsStored,
+            matchesStored,
+            "Ainda não há uma coleta do radar salva para esta carteira. Aguardando a rotina automática ou uma atualização manual.",
+            [],
+            false);
+    }
+
+    private static RegulatoryRadarSummary ToSharedCache(RegulatoryRadarSummary summary) => summary with
+    {
+        FromCache = false,
+        Alerts = summary.Alerts
+            .Select(alert => alert with { AffectedCompaniesCount = 0, AffectedCompanies = [] })
+            .ToList()
+    };
+
     private async Task<(IReadOnlyList<RegulatoryAlertDto> Alerts, IReadOnlyList<RegulatorySourceDiagnosticDto> Diagnostics)> FetchOfficialFeedsAsync(
         IReadOnlyList<string> themes,
+        int lookbackDays,
         CancellationToken cancellationToken)
     {
         var feeds = GetOfficialFeeds();
@@ -188,9 +345,11 @@ public sealed class RegulatoryRadarService(
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("FiscalGuardTech-RegulatoryRadar/1.0");
         client.DefaultRequestHeaders.Accept.Clear();
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/atom+xml"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/rss+xml"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/xml"));
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
 
         foreach (var feed in feeds)
         {
@@ -198,18 +357,24 @@ public sealed class RegulatoryRadarService(
             var watch = Stopwatch.StartNew();
             try
             {
-                var result = await FetchOfficialFeedAsync(client, feed, themes, cancellationToken);
+                var result = await FetchOfficialFeedAsync(client, feed, themes, lookbackDays, cancellationToken);
                 alerts.AddRange(result.Alerts);
                 watch.Stop();
                 diagnostics.Add(run with
                 {
+                    Success = result.DocumentsFound > 0,
                     FinishedAt = DateTimeOffset.UtcNow,
                     DurationMs = watch.ElapsedMilliseconds,
                     DocumentsFound = result.DocumentsFound,
                     DocumentsAccepted = result.Alerts.Count,
-                    StatusMessage = result.Alerts.Count == 0
-                        ? "Feed lido, mas nenhuma publicação combinou com os temas fiscais monitorados."
-                        : "Feed oficial lido e publicações fiscais normalizadas."
+                    Error = result.DocumentsFound == 0
+                        ? "A resposta não contém publicações reconhecidas como RSS, Atom ou itens da página oficial."
+                        : null,
+                    StatusMessage = result.DocumentsFound == 0
+                        ? "A fonte respondeu, mas nenhum item de publicação foi reconhecido no conteúdo recebido."
+                        : result.Alerts.Count == 0
+                            ? $"{result.DocumentsFound} publicações lidas; nenhuma correspondeu aos critérios de relevância fiscal."
+                            : $"{result.Alerts.Count} publicações fiscais selecionadas entre {result.DocumentsFound} entradas lidas."
                 });
             }
             catch (Exception ex)
@@ -247,11 +412,11 @@ public sealed class RegulatoryRadarService(
             : [
                 new(
                     "Receita Federal - Notícias oficiais",
-                    "https://www.gov.br/receitafederal/pt-br/assuntos/noticias/RSS",
+                    "https://www.gov.br/receitafederal/pt-br/assuntos/noticias",
                     "receita federal"),
                 new(
                     "Receita Federal / Simples Nacional",
-                    "https://www.gov.br/receitafederal/simples/pt-br/assuntos/noticias/RSS",
+                    "https://www8.receita.fazenda.gov.br/SIMPLESNACIONAL/noticias/TodasNoticias.aspx",
                     "simples nacional")
             ];
     }
@@ -260,36 +425,94 @@ public sealed class RegulatoryRadarService(
         HttpClient client,
         OfficialFeedConfig feed,
         IReadOnlyList<string> themes,
+        int lookbackDays,
         CancellationToken cancellationToken)
     {
         using var response = await client.GetAsync(feed.Url, cancellationToken);
         response.EnsureSuccessStatusCode();
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var document = await XDocument.LoadAsync(stream, LoadOptions.None, cancellationToken);
-
-        var items = document
-            .Descendants()
-            .Where(x => x.Name.LocalName.Equals("item", StringComparison.OrdinalIgnoreCase))
-            .Select(item => new
-            {
-                Title = CleanText(GetElementValue(item, "title")),
-                Link = CleanText(GetElementValue(item, "link")),
-                Description = CleanText(GetElementValue(item, "description")),
-                Type = CleanText(GetElementValue(item, "type")),
-                Date = TryParseDate(GetElementValue(item, "date")) ?? TryParseDate(GetElementValue(item, "pubDate"))
-            })
-            .ToList();
+        var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+        var looksLikeXml = mediaType.Contains("xml", StringComparison.OrdinalIgnoreCase) ||
+            content.TrimStart().StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) ||
+            content.TrimStart().StartsWith("<feed", StringComparison.OrdinalIgnoreCase) ||
+            content.TrimStart().StartsWith("<rss", StringComparison.OrdinalIgnoreCase);
+        var items = looksLikeXml ? ParseOfficialXml(content) : ParseOfficialHtml(content, feed.Url);
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-lookbackDays);
+        var now = DateTimeOffset.UtcNow;
 
         var alerts = items
             .Where(item => IsContentItem(item.Type, item.Link))
+            .Where(item => item.Date is not null && item.Date >= cutoff && item.Date <= now)
             .Select(item => ToOfficialAlert(item.Title, item.Description, item.Link, item.Date, feed, themes))
             .Where(alert => alert is not null)
             .Select(alert => alert!)
-            .Take(6)
+            .OrderByDescending(alert => alert.PresentedAt ?? DateTimeOffset.MinValue)
             .ToList();
 
         return (alerts, items.Count);
+    }
+
+    private static IReadOnlyList<OfficialFeedItem> ParseOfficialXml(string content)
+    {
+        var document = XDocument.Parse(content, LoadOptions.None);
+        return document
+            .Descendants()
+            .Where(x => x.Name.LocalName.Equals("item", StringComparison.OrdinalIgnoreCase) ||
+                x.Name.LocalName.Equals("entry", StringComparison.OrdinalIgnoreCase))
+            .Select(item => new OfficialFeedItem(
+                CleanText(GetElementValue(item, "title")),
+                CleanText(GetFirstElementValue(item, "link") ?? GetLinkHref(item)),
+                CleanText(GetFirstElementValue(item, "description", "summary", "content")),
+                CleanText(GetElementValue(item, "type") ?? item.Attribute("type")?.Value),
+                TryParseDate(GetElementValue(item, "date")) ??
+                    TryParseDate(GetElementValue(item, "pubDate")) ??
+                    TryParseDate(GetElementValue(item, "published")) ??
+                    TryParseDate(GetElementValue(item, "updated"))))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Title) && !string.IsNullOrWhiteSpace(item.Link))
+            .DistinctBy(item => item.Link, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static IReadOnlyList<OfficialFeedItem> ParseOfficialHtml(string html, string pageUrl)
+    {
+        var headings = Regex.Matches(html, @"<h[1-6]\b[^>]*>.*?</h[1-6]>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var items = new List<OfficialFeedItem>();
+        for (var index = 0; index < headings.Count; index++)
+        {
+            var heading = headings[index];
+            var anchor = Regex.Match(heading.Value, "<a\\b[^>]*href\\s*=\\s*['\\\"](?<url>[^'\\\"]+)['\\\"][^>]*>(?<title>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (!anchor.Success)
+            {
+                continue;
+            }
+
+            var title = CleanText(anchor.Groups["title"].Value);
+            var href = WebUtility.HtmlDecode(anchor.Groups["url"].Value);
+            if (string.IsNullOrWhiteSpace(title) || !Uri.TryCreate(new Uri(pageUrl), href, out var articleUri))
+            {
+                continue;
+            }
+
+            var contextStart = heading.Index + heading.Length;
+            var contextEnd = index + 1 < headings.Count ? headings[index + 1].Index : html.Length;
+            var context = CleanText(html[contextStart..contextEnd]);
+            var dateMatch = Regex.Match(context, @"\b(?<date>\d{2}/\d{2}/\d{4})\b");
+            DateTimeOffset? date = null;
+            if (dateMatch.Success && DateTimeOffset.TryParseExact(
+                dateMatch.Groups["date"].Value,
+                "dd/MM/yyyy",
+                CultureInfo.GetCultureInfo("pt-BR"),
+                DateTimeStyles.AssumeUniversal,
+                out var parsedDate))
+            {
+                date = parsedDate;
+            }
+
+            items.Add(new OfficialFeedItem(title, articleUri.ToString(), context, string.Empty, date));
+        }
+
+        return items.DistinctBy(item => item.Link, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static async Task<IReadOnlyList<RegulatoryAlertDto>> FetchThemeAsync(
@@ -302,32 +525,17 @@ public sealed class RegulatoryRadarService(
         foreach (var query in BuildQueries(theme))
         {
             var startDate = DateTime.UtcNow.AddDays(-lookbackDays).ToString("yyyy-MM-dd");
-            var path = $"proposicoes?keywords={Uri.EscapeDataString(query)}&dataApresentacaoInicio={startDate}&ordem=DESC&ordenarPor=id&itens=5";
+            var path = $"proposicoes?keywords={Uri.EscapeDataString(query)}&dataApresentacaoInicio={startDate}&ordem=DESC&ordenarPor=id&itens=15";
             var response = await client.GetFromJsonAsync<CamaraProposicoesResponse>(path, cancellationToken);
             var items = response?.Dados?
+                .Where(item => item.DataApresentacao is not null
+                    && item.DataApresentacao >= DateTimeOffset.UtcNow.AddDays(-lookbackDays)
+                    && item.DataApresentacao <= DateTimeOffset.UtcNow)
+                .Where(item => MatchesLegislativeQuery(item.Ementa, query))
                 .Select(item => ToAlert(item, theme))
                 .ToList() ?? [];
 
             alerts.AddRange(items);
-            if (alerts.Count > 0)
-            {
-                break;
-            }
-        }
-
-        if (alerts.Count > 0)
-        {
-            return alerts;
-        }
-
-        foreach (var query in BuildQueries(theme))
-        {
-            var path = $"proposicoes?keywords={Uri.EscapeDataString(query)}&ordem=DESC&ordenarPor=id&itens=5";
-            var response = await client.GetFromJsonAsync<CamaraProposicoesResponse>(path, cancellationToken);
-            alerts.AddRange(response?.Dados?
-            .Select(item => ToAlert(item, theme))
-            .ToList() ?? []);
-
             if (alerts.Count > 0)
             {
                 break;
@@ -432,7 +640,7 @@ public sealed class RegulatoryRadarService(
             }
 
             using var document = JsonDocument.Parse(json);
-            var alerts = ExtractSenadoAlerts(document.RootElement, theme);
+            var alerts = ExtractSenadoAlerts(document.RootElement, theme, query, lookbackDays);
             if (alerts.Count > 0)
             {
                 return alerts;
@@ -442,13 +650,13 @@ public sealed class RegulatoryRadarService(
         return [];
     }
 
-    private static IReadOnlyList<RegulatoryAlertDto> ExtractSenadoAlerts(JsonElement root, string theme)
+    private static IReadOnlyList<RegulatoryAlertDto> ExtractSenadoAlerts(JsonElement root, string theme, string query, int lookbackDays)
     {
         var objects = new List<JsonElement>();
         CollectJsonObjects(root, objects);
 
         return objects
-            .Select(item => ToSenadoAlert(item, theme))
+            .Select(item => ToSenadoAlert(item, theme, query, lookbackDays))
             .Where(alert => alert is not null)
             .Select(alert => alert!)
             .GroupBy(x => x.Id)
@@ -457,10 +665,10 @@ public sealed class RegulatoryRadarService(
             .ToList();
     }
 
-    private static RegulatoryAlertDto? ToSenadoAlert(JsonElement item, string theme)
+    private static RegulatoryAlertDto? ToSenadoAlert(JsonElement item, string theme, string query, int lookbackDays)
     {
         var summary = FirstJsonString(item, "ementa", "ementaMateria", "Ementa", "EmentaMateria", "descricaoEmenta", "DescricaoObjetivoProcesso");
-        if (string.IsNullOrWhiteSpace(summary) || !IsRelevantOfficialAlert($"{summary} {theme}"))
+        if (string.IsNullOrWhiteSpace(summary) || !MatchesLegislativeQuery(summary, query))
         {
             return null;
         }
@@ -472,6 +680,11 @@ public sealed class RegulatoryRadarService(
         var ano = FirstJsonString(item, "ano", "AnoMateria", "anoMateria", "AnoProcesso");
         var title = $"{sigla}{(string.IsNullOrWhiteSpace(numero) ? string.Empty : $" {numero}")}{(string.IsNullOrWhiteSpace(ano) ? string.Empty : $"/{ano}")}";
         var date = TryParseDate(FirstJsonString(item, "dataApresentacao", "DataApresentacao", "data", "Data", "DataLeitura"));
+        if (date is null || date < DateTimeOffset.UtcNow.AddDays(-lookbackDays) || date > DateTimeOffset.UtcNow)
+        {
+            return null;
+        }
+
         var url = FirstJsonString(item, "url", "Url", "urlDetalhe", "UrlDetalhe", "link", "Link")
             ?? $"https://legis.senado.leg.br/dadosabertos/materia/{id}";
         var impact = ClassifyImpact(summary, theme);
@@ -642,12 +855,13 @@ public sealed class RegulatoryRadarService(
 
     private async Task<RegulatoryRadarSummary> EnrichWithPortfolioAsync(
         RegulatoryRadarSummary summary,
+        Guid organizationId,
         bool persist,
         CancellationToken cancellationToken)
     {
         var companies = await db.Companies
             .AsNoTracking()
-            .Where(x => x.OrganizationId == currentUser.OrganizationId && x.Status == CompanyStatus.Active)
+            .Where(x => x.OrganizationId == organizationId && x.Status == CompanyStatus.Active)
             .Select(x => new
             {
                 x.Id,
@@ -663,6 +877,10 @@ public sealed class RegulatoryRadarService(
                 x.FiscalProfile
             })
             .ToListAsync(cancellationToken);
+        var minimumCompanyMatchScore = Math.Clamp(
+            int.TryParse(configuration["RegulatoryRadar:MinimumCompanyMatchScore"], out var configuredMinimumScore) ? configuredMinimumScore : 60,
+            1,
+            100);
 
         var alertMatches = new Dictionary<string, IReadOnlyList<RegulatoryAffectedCompanyDto>>();
         var alerts = summary.Alerts
@@ -670,7 +888,7 @@ public sealed class RegulatoryRadarService(
             {
                 var affected = companies
                     .Select(company => MatchCompany(alert, company.Id, company.LegalName, company.Cnpj, company.IsSimplesOption, company.IsMeiOption, company.MainCnaeCode, company.MainCnaeDescription, company.PublicAddress, company.Tags, company.OperationalSegment, company.FiscalProfile))
-                    .Where(x => x is not null)
+                    .Where(x => x is not null && x.Score >= minimumCompanyMatchScore)
                     .Select(x => x!)
                     .OrderByDescending(x => x.Score)
                     .ToList();
@@ -686,11 +904,11 @@ public sealed class RegulatoryRadarService(
 
         if (persist)
         {
-            await PersistRadarResultAsync(summary.Diagnostics, alerts, alertMatches, cancellationToken);
+            await PersistRadarResultAsync(organizationId, summary, summary.Diagnostics, alerts, alertMatches, cancellationToken);
         }
 
-        var documentsStored = await db.RegulatoryDocuments.CountAsync(x => x.OrganizationId == currentUser.OrganizationId, cancellationToken);
-        var matchesStored = await db.RegulatoryMatches.CountAsync(x => x.OrganizationId == currentUser.OrganizationId, cancellationToken);
+        var documentsStored = await db.RegulatoryDocuments.CountAsync(x => x.OrganizationId == organizationId, cancellationToken);
+        var matchesStored = await db.RegulatoryMatches.CountAsync(x => x.OrganizationId == organizationId, cancellationToken);
 
         return summary with
         {
@@ -720,21 +938,21 @@ public sealed class RegulatoryRadarService(
         var terms = new List<string>();
         var reasons = new List<string>();
 
-        if ((text.Contains("simples") || text.Contains("microempresa") || text.Contains("pequeno porte") || text.Contains("cgsn")) && isSimplesOption == true)
+        if (ContainsAny(text, "simples", "microempresa", "pequeno porte", "cgsn") && isSimplesOption == true)
         {
-            score += 45;
+            score += 60;
             terms.Add("Simples Nacional");
             reasons.Add("cliente optante pelo Simples Nacional ou pequeno porte");
         }
 
-        if ((text.Contains("mei") || text.Contains("microempreendedor")) && isMeiOption == true)
+        if (ContainsAny(text, "mei", "microempreendedor") && isMeiOption == true)
         {
-            score += 45;
+            score += 60;
             terms.Add("MEI");
             reasons.Add("cliente marcado como MEI");
         }
 
-        if ((text.Contains("nfse") || text.Contains("nfs-e") || text.Contains("nota fiscal de servico") || text.Contains("iss")) &&
+        if (ContainsAny(text, "nfse", "nfs-e", "nota fiscal de servico", "iss") &&
             TextContainsAny(cnaeDescription, "servico servicos contabilidade consultoria tecnologia desenvolvimento suporte manutencao"))
         {
             score += 35;
@@ -766,14 +984,11 @@ public sealed class RegulatoryRadarService(
             }
         }
 
-        if (text.Contains("tribut") || text.Contains("imposto") || text.Contains("nota fiscal") || text.Contains("icms") || text.Contains("iss"))
-        {
-            score += 15;
-            terms.Add("fiscal amplo");
-            reasons.Add("tema fiscal amplo que pode afetar rotinas de orientação e compliance");
-        }
-
-        if (score <= 0)
+        var minimumCompanyMatchScore = Math.Clamp(
+            int.TryParse(configuration["RegulatoryRadar:MinimumCompanyMatchScore"], out var configuredMinimumScore) ? configuredMinimumScore : 60,
+            1,
+            100);
+        if (score < minimumCompanyMatchScore)
         {
             return null;
         }
@@ -788,31 +1003,36 @@ public sealed class RegulatoryRadarService(
     }
 
     private async Task PersistRadarResultAsync(
+        Guid organizationId,
+        RegulatoryRadarSummary summary,
         IReadOnlyList<RegulatorySourceDiagnosticDto> diagnostics,
         IReadOnlyList<RegulatoryAlertDto> alerts,
         IReadOnlyDictionary<string, IReadOnlyList<RegulatoryAffectedCompanyDto>> matchesByAlertId,
         CancellationToken cancellationToken)
     {
-        var organizationId = currentUser.OrganizationId;
+        var startedAt = DateTimeOffset.UtcNow;
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        foreach (var diagnostic in diagnostics)
+        if (!summary.FromCache)
         {
-            db.RegulatorySourceRuns.Add(new RegulatorySourceRun
+            foreach (var diagnostic in diagnostics)
             {
-                OrganizationId = organizationId,
-                SourceKey = diagnostic.SourceKey,
-                SourceName = diagnostic.SourceName,
-                StartedAt = ToUtc(diagnostic.StartedAt),
-                FinishedAt = ToUtc(diagnostic.FinishedAt),
-                Success = diagnostic.Success,
-                DocumentsFound = diagnostic.DocumentsFound,
-                DocumentsAccepted = diagnostic.DocumentsAccepted,
-                DurationMs = diagnostic.DurationMs,
-                Error = diagnostic.Error,
-                StatusMessage = diagnostic.StatusMessage
-            });
+                db.RegulatorySourceRuns.Add(new RegulatorySourceRun
+                {
+                    OrganizationId = organizationId,
+                    SourceKey = diagnostic.SourceKey,
+                    SourceName = diagnostic.SourceName,
+                    StartedAt = ToUtc(diagnostic.StartedAt),
+                    FinishedAt = ToUtc(diagnostic.FinishedAt),
+                    Success = diagnostic.Success,
+                    DocumentsFound = diagnostic.DocumentsFound,
+                    DocumentsAccepted = diagnostic.DocumentsAccepted,
+                    DurationMs = diagnostic.DurationMs,
+                    Error = diagnostic.Error,
+                    StatusMessage = diagnostic.StatusMessage
+                });
+            }
         }
 
         var externalIds = alerts.Select(x => BuildExternalId(x.Id)).Distinct().ToList();
@@ -869,10 +1089,25 @@ public sealed class RegulatoryRadarService(
 
         await db.SaveChangesAsync(cancellationToken);
 
+        var radarRun = new RegulatoryRadarRun
+        {
+            OrganizationId = organizationId,
+            StartedAt = summary.FromCache || diagnostics.Count == 0 ? startedAt : diagnostics.Min(x => ToUtc(x.StartedAt)),
+            FinishedAt = DateTimeOffset.UtcNow,
+            SourceDataGeneratedAt = summary.GeneratedAt,
+            FromCache = summary.FromCache,
+            Success = diagnostics.Any(x => x.Success),
+            DocumentsEvaluated = alerts.Count,
+            Error = string.Join(" | ", diagnostics.Where(x => !x.Success && !string.IsNullOrWhiteSpace(x.Error)).Select(x => $"{x.SourceName}: {x.Error}").Take(5)) is { Length: > 0 } errors ? errors : null
+        };
+        db.RegulatoryRadarRuns.Add(radarRun);
+        await db.SaveChangesAsync(cancellationToken);
+
         var documentIds = existingDocuments.Values.Select(x => x.Id).ToList();
         var existingMatches = await db.RegulatoryMatches
             .Where(x => x.OrganizationId == organizationId && documentIds.Contains(x.RegulatoryDocumentId))
             .ToDictionaryAsync(x => $"{x.RegulatoryDocumentId}:{x.CompanyId}", cancellationToken);
+        var newlyRelatedByCompany = new Dictionary<Guid, List<RegulatoryEmailMatter>>();
 
         foreach (var alert in alerts)
         {
@@ -884,6 +1119,18 @@ public sealed class RegulatoryRadarService(
 
             foreach (var match in matches)
             {
+                db.RegulatoryMatchObservations.Add(new RegulatoryMatchObservation
+                {
+                    OrganizationId = organizationId,
+                    RegulatoryRadarRunId = radarRun.Id,
+                    RegulatoryDocumentId = document.Id,
+                    CompanyId = match.Id,
+                    Reason = match.Reason,
+                    MatchedTerms = match.MatchedTerms,
+                    Score = match.Score
+                });
+                radarRun.CompanyMatches++;
+
                 var key = $"{document.Id}:{match.Id}";
                 if (!existingMatches.TryGetValue(key, out var entity))
                 {
@@ -896,6 +1143,21 @@ public sealed class RegulatoryRadarService(
                         MatchedTerms = match.MatchedTerms,
                         Score = match.Score
                     });
+                    if (!newlyRelatedByCompany.TryGetValue(match.Id, out var companyMatters))
+                    {
+                        companyMatters = [];
+                        newlyRelatedByCompany[match.Id] = companyMatters;
+                    }
+                    companyMatters.Add(new RegulatoryEmailMatter(
+                        alert.Title,
+                        alert.Summary,
+                        alert.Source,
+                        alert.SourceUrl,
+                        alert.Theme,
+                        alert.ImpactLevel,
+                        match.Score,
+                        match.Reason,
+                        alert.SuggestedAction));
                 }
                 else
                 {
@@ -906,6 +1168,25 @@ public sealed class RegulatoryRadarService(
             }
         }
 
+        foreach (var companyMatches in newlyRelatedByCompany)
+        {
+            await notificationService.QueueRegulatoryMatchesAsync(
+                organizationId,
+                radarRun.Id,
+                companyMatches.Key,
+                companyMatches.Value,
+                cancellationToken);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        var snapshot = summary with
+        {
+            Alerts = alerts,
+            DocumentsStored = await db.RegulatoryDocuments.CountAsync(x => x.OrganizationId == organizationId, cancellationToken),
+            MatchesStored = await db.RegulatoryMatches.CountAsync(x => x.OrganizationId == organizationId, cancellationToken),
+            HasSnapshot = true
+        };
+        radarRun.SnapshotJson = JsonSerializer.Serialize(snapshot);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -925,14 +1206,17 @@ public sealed class RegulatoryRadarService(
 
     private static bool IsRelevantOfficialAlert(string text)
     {
-        var normalized = Normalize(text);
         return ContainsAny(
-            normalized,
+            text,
             "simples nacional",
+            "simples",
             "mei",
             "microempreendedor",
             "microempresa",
             "empresa de pequeno porte",
+            "cgsn",
+            "optante pelo simples",
+            "optante pelo simei",
             "nfse",
             "nfs-e",
             "nota fiscal",
@@ -941,17 +1225,24 @@ public sealed class RegulatoryRadarService(
             "dctf",
             "reinf",
             "das",
-            "darf",
-            "cnpj",
+            "pgdas",
+            "defis",
+            "simei",
+            "sublimite",
+            "optante",
+            "icms",
+            "iss",
             "cbs",
             "ibs",
             "reforma tributaria",
             "obrigacao acessoria",
-            "declaracao",
-            "parcelamento",
-            "exclusao",
-            "regularizacao",
-            "prazo",
+            "parcelamento do simples",
+            "parcelamento do mei",
+            "exclusao do simples",
+            "exclusao do mei",
+            "regularizacao do simples",
+            "regularizacao do mei",
+            "receita bruta",
             "resolucao cgsn");
     }
 
@@ -960,7 +1251,7 @@ public sealed class RegulatoryRadarService(
         var normalized = Normalize(text);
         foreach (var theme in monitoredThemes)
         {
-            if (normalized.Contains(Normalize(theme)))
+            if (ContainsNormalizedTerm(normalized, theme))
             {
                 return theme;
             }
@@ -971,7 +1262,7 @@ public sealed class RegulatoryRadarService(
             return "nota fiscal";
         }
 
-        if (ContainsAny(normalized, "reforma tributaria", "cbs", "ibs", "imposto", "tribut"))
+        if (ContainsAny(normalized, "reforma tributaria", "cbs", "ibs", "imposto", "tributario", "tributaria"))
         {
             return "tributário";
         }
@@ -1010,6 +1301,19 @@ public sealed class RegulatoryRadarService(
             .Elements()
             .FirstOrDefault(x => x.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase))
             ?.Value;
+
+    private static string? GetLinkHref(XElement element) =>
+        element
+            .Elements()
+            .Where(x => x.Name.LocalName.Equals("link", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(x => string.Equals((string?)x.Attribute("rel"), "alternate", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .Select(x => (string?)x.Attribute("href"))
+            .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+
+    private static string? GetFirstElementValue(XElement element, params string[] localNames) =>
+        localNames
+            .Select(name => GetElementValue(element, name))
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
     private static string BuildSourceKey(string source)
     {
@@ -1125,7 +1429,22 @@ public sealed class RegulatoryRadarService(
         };
 
     private static bool ContainsAny(string source, params string[] terms) =>
-        terms.Any(term => source.Contains(Normalize(term)));
+        terms.Any(term => ContainsNormalizedTerm(source, term));
+
+    private static bool MatchesLegislativeQuery(string? summary, string query) =>
+        !string.IsNullOrWhiteSpace(summary) && ContainsNormalizedTerm(summary, query);
+
+    private static bool ContainsNormalizedTerm(string? source, string term)
+    {
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(term))
+        {
+            return false;
+        }
+
+        var normalizedSource = $" {Regex.Replace(Normalize(source), @"[^a-z0-9]+", " ").Trim()} ";
+        var normalizedTerm = $" {Regex.Replace(Normalize(term), @"[^a-z0-9]+", " ").Trim()} ";
+        return normalizedSource.Contains(normalizedTerm, StringComparison.Ordinal);
+    }
 
     private static DateTimeOffset? TryParseDate(string? value) =>
         DateTimeOffset.TryParse(value, out var date) ? ToUtc(date) : null;
@@ -1180,12 +1499,16 @@ public sealed class RegulatoryRadarService(
             return false;
         }
 
-        var normalizedTarget = Normalize(target);
-        return Normalize(source)
-            .Split([' ', ';', ',', '.', '-', '/'], StringSplitOptions.RemoveEmptyEntries)
-            .Where(x => x.Length >= 4)
-            .Any(normalizedTarget.Contains);
+        var targetTerms = Regex.Replace(Normalize(target), @"[^a-z0-9]+", " ")
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.Ordinal);
+        return Regex.Replace(Normalize(source), @"[^a-z0-9]+", " ")
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(term => term.Length >= 4)
+            .Any(targetTerms.Contains);
     }
+
+    private sealed record OfficialFeedItem(string Title, string Link, string Description, string Type, DateTimeOffset? Date);
 
     private sealed record CamaraProposicoesResponse(
         [property: JsonPropertyName("dados")] IReadOnlyList<CamaraProposicao>? Dados);

@@ -190,9 +190,11 @@ public sealed class DevelopmentSeeder(FiscalGuardDbContext db, PasswordHasher ha
             membership.Role = UserRole.Owner;
         }
 
-        if (!await db.Subscriptions.AnyAsync(x => x.OrganizationId == organization.Id, cancellationToken))
+        var trial = await db.Plans.SingleAsync(x => x.Code == "trial", cancellationToken);
+        var demoSubscription = await db.Subscriptions
+            .SingleOrDefaultAsync(x => x.OrganizationId == organization.Id, cancellationToken);
+        if (demoSubscription is null)
         {
-            var trial = await db.Plans.SingleAsync(x => x.Code == "trial", cancellationToken);
             db.Subscriptions.Add(new Subscription
             {
                 OrganizationId = organization.Id,
@@ -200,6 +202,16 @@ public sealed class DevelopmentSeeder(FiscalGuardDbContext db, PasswordHasher ha
                 Status = SubscriptionStatus.Trial,
                 TrialEndsAt = DateTimeOffset.UtcNow.AddDays(trial.TrialDays)
             });
+        }
+        else if (string.IsNullOrWhiteSpace(demoSubscription.ProviderSubscriptionId))
+        {
+            demoSubscription.PlanId = trial.Id;
+            demoSubscription.Plan = trial;
+            demoSubscription.Status = SubscriptionStatus.Trial;
+            demoSubscription.TrialEndsAt = DateTimeOffset.UtcNow.AddDays(trial.TrialDays);
+            demoSubscription.PastDueSince = null;
+            demoSubscription.EndsAt = null;
+            demoSubscription.CancellationRequestedAt = null;
         }
 
         if (!await db.SubscriptionUsage.AnyAsync(x => x.OrganizationId == organization.Id, cancellationToken))

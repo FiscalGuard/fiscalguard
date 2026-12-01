@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { EmptyState } from '../../components/EmptyState';
 import { api } from '../../services/api';
 import type { CompanyImportResult, CompanySummary } from '../../types/api';
-import { fiscalStatusMeta, riskClass } from '../../utils/status';
+import { fiscalStatusMeta, riskClass, riskLabel } from '../../utils/status';
 
 export function CompaniesPage() {
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
@@ -114,9 +114,10 @@ export function CompaniesPage() {
             <div className="font-semibold text-fiscal-navy">Carteira de empresas</div>
             <div className="text-xs text-slate-500">{filteredCompanies.length} empresa(s) exibida(s)</div>
           </div>
-          <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[980px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr><th className="p-4">Empresa</th><th>CNPJ</th><th>Situação</th><th>Risco</th><th className="text-center">Pendências</th></tr>
+              <tr><th className="p-4">Empresa</th><th>CNPJ</th><th>Situação</th><th>Risco</th><th>Última verificação</th><th>Próxima rotina</th><th className="text-center">Pendências</th></tr>
             </thead>
             <tbody>
               {filteredCompanies.map((company) => {
@@ -133,13 +134,16 @@ export function CompaniesPage() {
                         <span className={`status-dot ${meta.color}`} /> {meta.label}
                       </span>
                     </td>
-                    <td><span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${riskClass(company.riskLevel)}`}>{company.riskLevel} {company.riskScore}</span></td>
+                    <td><span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${riskClass(company.riskLevel)}`}>{riskLabel(company.riskLevel)} {company.riskScore}</span></td>
+                    <td className="py-3 text-xs text-slate-600">{formatRoutineTime(company.lastConsultedAt)}</td>
+                    <td className="py-3 text-xs text-slate-600">{formatRoutineTime(company.nextConsultationAt)}</td>
                     <td className="text-center font-semibold text-fiscal-navy">{company.openIssues}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+          </div>
           {filteredCompanies.length === 0 && (
             <div className="p-6 text-sm text-slate-500">Nenhuma empresa corresponde aos filtros selecionados.</div>
           )}
@@ -182,4 +186,9 @@ function formatCnpj(value: string) {
   const digits = value.replace(/\D/g, '');
   if (digits.length !== 14) return value;
   return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12)}`;
+}
+
+function formatRoutineTime(value?: string) {
+  if (!value) return <span className="text-slate-400">Ainda não agendada</span>;
+  return new Date(value).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }

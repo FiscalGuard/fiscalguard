@@ -9,6 +9,7 @@ public sealed class DashboardService(FiscalGuardDbContext db, ICurrentUserContex
     public async Task<DashboardSummary> GetAsync(CancellationToken cancellationToken)
     {
         var organizationId = currentUser.OrganizationId;
+        var analytics = await BuildAnalyticsAsync(organizationId, cancellationToken);
         var subscription = await db.Subscriptions
             .Include(x => x.Plan)
             .SingleAsync(x => x.OrganizationId == organizationId, cancellationToken);
@@ -47,7 +48,79 @@ public sealed class DashboardService(FiscalGuardDbContext db, ICurrentUserContex
             await BuildValueIndicatorsAsync(organizationId, cancellationToken),
             subscription.Plan!.Name,
             subscription.Plan.CnpjLimit,
-            CalculateDaysRemaining(subscription.TrialEndsAt));
+            CalculateDaysRemaining(subscription.TrialEndsAt),
+            analytics);
+    }
+
+    private async Task<DashboardPortfolioAnalytics> BuildAnalyticsAsync(Guid organizationId, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var currentMonth = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        var firstMonth = currentMonth.AddMonths(-5);
+
+        var issueStatuses = await db.FiscalIssues.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId)
+            .GroupBy(x => new { x.Status, x.Severity })
+            .Select(group => new { group.Key.Status, group.Key.Severity, Count = group.Count() })
+            .ToListAsync(cancellationToken);
+
+        var consultations = await db.FiscalConsultations.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.CreatedAt >= firstMonth)
+            .Select(x => new { x.CreatedAt, x.Success })
+            .ToListAsync(cancellationToken);
+
+        var recentIssues = await db.FiscalIssues.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId &&
+                (x.CreatedAt >= firstMonth || (x.ResolvedAt != null && x.ResolvedAt >= firstMonth)))
+            .Select(x => new { x.CreatedAt, x.ResolvedAt })
+            .ToListAsync(cancellationToken);
+
+        var radarRuns = await db.RegulatoryRadarRuns.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.StartedAt >= firstMonth)
+            .Select(x => new { x.StartedAt, x.Success })
+            .ToListAsync(cancellationToken);
+
+        var recentAssociations = await db.RegulatoryMatchObservations.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.CreatedAt >= firstMonth)
+            .Select(x => x.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        var uniqueMatters = await db.RegulatoryMatchObservations.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId)
+            .Select(x => x.RegulatoryDocumentId)
+            .Distinct()
+            .CountAsync(cancellationToken);
+        var uniqueCompanyMatterAssociations = await db.RegulatoryMatchObservations.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId)
+            .Select(x => new { x.CompanyId, x.RegulatoryDocumentId })
+            .Distinct()
+            .CountAsync(cancellationToken);
+
+        var monthActivity = Enumerable.Range(0, 6)
+            .Select(offset => currentMonth.AddMonths(offset - 5))
+            .Select(month => new DashboardMonthActivity(
+                month.Year,
+                month.Month,
+                consultations.Count(x => x.CreatedAt >= month && x.CreatedAt < month.AddMonths(1)),
+                recentIssues.Count(x => x.CreatedAt >= month && x.CreatedAt < month.AddMonths(1)),
+                recentIssues.Count(x => x.ResolvedAt >= month && x.ResolvedAt < month.AddMonths(1)),
+                recentAssociations.Count(x => x >= month && x < month.AddMonths(1)),
+                radarRuns.Count(x => x.StartedAt >= month && x.StartedAt < month.AddMonths(1))))
+            .ToList();
+
+        return new DashboardPortfolioAnalytics(
+            issueStatuses.Where(x => x.Status == IssueStatus.Open).Sum(x => x.Count),
+            issueStatuses.Where(x => x.Status == IssueStatus.InReview).Sum(x => x.Count),
+            issueStatuses.Where(x => x.Status == IssueStatus.Reopened).Sum(x => x.Count),
+            issueStatuses.Where(x => x.Status == IssueStatus.Resolved).Sum(x => x.Count),
+            issueStatuses.Where(x => x.Status == IssueStatus.Ignored).Sum(x => x.Count),
+            issueStatuses.Where(x => x.Severity == IssueSeverity.Critical && x.Status is IssueStatus.Open or IssueStatus.InReview or IssueStatus.Reopened).Sum(x => x.Count),
+            uniqueMatters,
+            uniqueCompanyMatterAssociations,
+            await db.RegulatoryRadarRuns.CountAsync(x => x.OrganizationId == organizationId, cancellationToken),
+            consultations.Count(x => x.Success),
+            consultations.Count(x => !x.Success),
+            monthActivity);
     }
 
     private Task<int> CountCompaniesAsync(Guid organizationId, FiscalStatus? fiscalStatus, CancellationToken cancellationToken)

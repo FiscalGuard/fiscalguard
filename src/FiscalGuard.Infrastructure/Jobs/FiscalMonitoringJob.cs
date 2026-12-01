@@ -11,6 +11,7 @@ namespace FiscalGuard.Infrastructure.Jobs;
 public sealed class FiscalMonitoringJob(
     FiscalGuardDbContext db,
     IFiscalMonitoringProcessor processor,
+    IRegulatoryRadarService regulatoryRadar,
     ILogger<FiscalMonitoringJob> logger,
     IConfiguration configuration) : IJob
 {
@@ -82,6 +83,19 @@ public sealed class FiscalMonitoringJob(
             {
                 summary.Errors.Add(ex.Message);
                 logger.LogWarning(ex, "Scheduled fiscal monitoring failed for company {CompanyId}", company.CompanyId);
+            }
+        }
+
+        foreach (var organizationId in executions.Keys)
+        {
+            try
+            {
+                await regulatoryRadar.RunForOrganizationAsync(organizationId, context.CancellationToken);
+            }
+            catch (Exception ex)
+            {
+                executions[organizationId].Errors.Add($"Radar regulatório: {ex.Message}");
+                logger.LogWarning(ex, "Scheduled regulatory radar failed for organization {OrganizationId}", organizationId);
             }
         }
 

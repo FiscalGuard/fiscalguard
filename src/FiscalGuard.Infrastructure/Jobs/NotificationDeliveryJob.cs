@@ -40,7 +40,9 @@ public sealed class NotificationDeliveryJob(
         {
             try
             {
-                var separator = notification.Content.IndexOf(": ", StringComparison.Ordinal);
+                var lineSeparator = notification.Content.IndexOf("\n\n", StringComparison.Ordinal);
+                var legacySeparator = notification.Content.IndexOf(": ", StringComparison.Ordinal);
+                var separator = lineSeparator >= 0 ? lineSeparator : legacySeparator;
                 var subject = separator < 0 ? "Alerta FiscalGuard" : notification.Content[..separator];
                 var body = separator < 0 ? notification.Content : notification.Content[(separator + 2)..];
                 await emailService.SendAsync(notification.Recipient, subject, body, context.CancellationToken);

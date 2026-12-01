@@ -13,8 +13,11 @@ public sealed class PlanLimitService(FiscalGuardDbContext db) : IPlanLimitServic
             .Include(x => x.Plan)
             .SingleAsync(x => x.OrganizationId == organizationId, cancellationToken);
 
-        if (subscription.Status is SubscriptionStatus.Blocked or SubscriptionStatus.PastDue or SubscriptionStatus.Canceled ||
-            subscription.TrialEndsAt < DateTimeOffset.UtcNow)
+        var trialExpired = subscription.Status == SubscriptionStatus.Trial &&
+            subscription.TrialEndsAt is not null &&
+            subscription.TrialEndsAt <= DateTimeOffset.UtcNow;
+
+        if (subscription.Status is SubscriptionStatus.Blocked or SubscriptionStatus.PastDue or SubscriptionStatus.Canceled || trialExpired)
         {
             throw new BusinessRuleException("A assinatura está bloqueada ou o período de avaliação terminou.");
         }

@@ -34,6 +34,22 @@ public sealed class CompaniesController(
         return audit is null ? NotFound() : Ok(audit);
     }
 
+    [HttpGet("{id:guid}/regulatory-history")]
+    public async Task<ActionResult<IReadOnlyList<CompanyRegulatoryHistoryDto>>> GetRegulatoryHistory(Guid id, CancellationToken cancellationToken)
+    {
+        _ = await companyService.GetAsync(id, cancellationToken);
+        var history = await auditService.GetRegulatoryHistoryAsync(id, cancellationToken);
+        return Ok(history);
+    }
+
+    [HttpGet("{companyId:guid}/regulatory-history/{runId:guid}/report")]
+    public async Task<IActionResult> DownloadRegulatoryRunReport(Guid companyId, Guid runId, CancellationToken cancellationToken)
+    {
+        var company = await companyService.GetAsync(companyId, cancellationToken);
+        var pdf = await auditReportService.GenerateRegulatoryRunReportAsync(companyId, runId, cancellationToken);
+        return File(pdf, "application/pdf", $"radar-regulatorio-{company.Cnpj}-{runId:N}.pdf");
+    }
+
     [HttpGet("{id:guid}/audit/report")]
     public async Task<IActionResult> DownloadAuditReport(Guid id, CancellationToken cancellationToken)
     {
@@ -47,6 +63,14 @@ public sealed class CompaniesController(
         var safeName = string.Concat(audit.LegalName.Select(character =>
             char.IsLetterOrDigit(character) ? character : '-')).Trim('-');
         return File(pdf, "application/pdf", $"auditoria-fiscal-{safeName}-{audit.Cnpj}.pdf");
+    }
+
+    [HttpGet("{companyId:guid}/consultations/{consultationId:guid}/report")]
+    public async Task<IActionResult> DownloadConsultationReport(Guid companyId, Guid consultationId, CancellationToken cancellationToken)
+    {
+        var company = await companyService.GetAsync(companyId, cancellationToken);
+        var pdf = await auditReportService.GenerateConsultationReportAsync(companyId, consultationId, cancellationToken);
+        return File(pdf, "application/pdf", $"verificacao-fiscal-{company.Cnpj}-{consultationId:N}.pdf");
     }
 
     [HttpPost]

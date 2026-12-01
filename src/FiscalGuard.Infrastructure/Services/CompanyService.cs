@@ -42,6 +42,7 @@ public sealed class CompanyService(
                 x.FiscalStatus,
                 x.Status,
                 x.LastConsultedAt,
+                x.NextConsultationAt,
                 db.FiscalIssues.Count(i => i.OrganizationId == currentUser.OrganizationId
                     && i.CompanyId == x.Id
                     && (i.Status == IssueStatus.Open || i.Status == IssueStatus.InReview || i.Status == IssueStatus.Reopened)),
@@ -372,7 +373,7 @@ public sealed class CompanyService(
     {
         _ = await GetCompanyAsync(id, cancellationToken);
 
-        return await db.FiscalConsultations
+        var consultations = await db.FiscalConsultations
             .Where(x => x.OrganizationId == currentUser.OrganizationId && x.CompanyId == id)
             .OrderByDescending(x => x.CreatedAt)
             .Take(100)
@@ -384,8 +385,33 @@ public sealed class CompanyService(
                 x.NormalizedStatus,
                 x.Error,
                 x.DurationMs,
-                x.CreatedAt))
+                x.CreatedAt,
+                Array.Empty<FiscalConsultationFindingDto>()))
             .ToListAsync(cancellationToken);
+
+        if (consultations.Count == 0)
+        {
+            return consultations;
+        }
+
+        var consultationIds = consultations.Select(x => x.Id).ToArray();
+        var findings = await db.FiscalConsultationItems.AsNoTracking()
+            .Where(x => x.OrganizationId == currentUser.OrganizationId && consultationIds.Contains(x.FiscalConsultationId))
+            .OrderBy(x => x.CreatedAt)
+            .Select(x => new
+            {
+                x.FiscalConsultationId,
+                Finding = new FiscalConsultationFindingDto(x.Title, x.Description, x.Severity, x.Recommendation, x.EvidenceType)
+            })
+            .ToListAsync(cancellationToken);
+        var findingsByConsultation = findings
+            .GroupBy(x => x.FiscalConsultationId)
+            .ToDictionary(x => x.Key, x => (IReadOnlyList<FiscalConsultationFindingDto>)x.Select(y => y.Finding).ToList());
+
+        return consultations.Select(consultation => consultation with
+        {
+            Findings = findingsByConsultation.GetValueOrDefault(consultation.Id, Array.Empty<FiscalConsultationFindingDto>())
+        }).ToList();
     }
 
     public async Task<IReadOnlyList<FiscalIssueDto>> ListIssuesAsync(Guid id, CancellationToken cancellationToken)
@@ -472,6 +498,7 @@ public sealed class CompanyService(
             company.FiscalStatus,
             company.Status,
             company.LastConsultedAt,
+            company.NextConsultationAt,
             openIssues,
             company.RiskScore,
             company.RiskLevel);

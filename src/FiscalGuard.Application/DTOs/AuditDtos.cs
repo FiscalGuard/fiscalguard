@@ -22,10 +22,26 @@ public sealed record CompanyAuditDto(
     int OpenIssues,
     int CriticalIssues,
     int RegulatorySignals,
+    int MinimumRegulatoryMatchScore,
+    CompanyMonitoringAnalytics Monitoring,
     string ComplianceSummary,
     string NextAction,
     IReadOnlyList<AuditRecommendationDto> Recommendations,
     IReadOnlyList<AuditCaseDto> Cases);
+
+public sealed record CompanyMonitoringAnalytics(
+    int TotalConsultations,
+    int SuccessfulConsultations,
+    int FailedConsultations,
+    int OpenIssues,
+    int InReviewIssues,
+    int ReopenedIssues,
+    int ResolvedIssues,
+    int IgnoredIssues,
+    int CriticalOpenIssues,
+    int UniqueRegulatoryMatters,
+    DateTimeOffset? LastRadarRunAt,
+    IReadOnlyList<DashboardMonthActivity> MonthlyActivity);
 
 public sealed record AuditCaseDto(
     Guid Id,
@@ -48,3 +64,26 @@ public sealed record AuditRecommendationDto(
     string SuggestedAction,
     string Source,
     string? SourceUrl);
+
+public sealed record CompanyRegulatoryHistoryDto(
+    Guid RunId,
+    DateTimeOffset ExecutedAt,
+    DateTimeOffset SourceDataGeneratedAt,
+    bool FromCache,
+    bool Success,
+    int DocumentsEvaluated,
+    string? Error,
+    IReadOnlyList<CompanyRegulatoryMatterDto> Matters);
+
+public sealed record CompanyRegulatoryMatterDto(
+    string Title,
+    string Summary,
+    string SourceName,
+    string SourceType,
+    string SourceUrl,
+    string Theme,
+    string ImpactLevel,
+    int Score,
+    string Reason,
+    string MatchedTerms,
+    string SuggestedAction);

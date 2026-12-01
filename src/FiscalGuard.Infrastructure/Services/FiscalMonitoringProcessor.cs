@@ -310,7 +310,9 @@ public sealed class FiscalMonitoringProcessor(
             ExternalKey = finding.ExternalKey,
             Title = finding.Title,
             Description = finding.Description,
-            Severity = finding.Severity
+            Severity = finding.Severity,
+            Recommendation = finding.Recommendation,
+            EvidenceType = finding.EvidenceType
         });
     }
 

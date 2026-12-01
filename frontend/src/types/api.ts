@@ -36,10 +36,36 @@ export interface DashboardSummary {
   planName: string;
   cnpjLimit: number;
   daysRemaining: number;
+  analytics: DashboardPortfolioAnalytics;
   pastDueSince?: string;
   pastDueGraceEndsAt?: string;
   cancellationRequestedAt?: string;
   canCancel: boolean;
+}
+
+export interface DashboardPortfolioAnalytics {
+  openIssues: number;
+  inReviewIssues: number;
+  reopenedIssues: number;
+  resolvedIssues: number;
+  ignoredIssues: number;
+  criticalOpenIssues: number;
+  uniqueRegulatoryMatters: number;
+  uniqueCompanyMatterAssociations: number;
+  regulatoryExecutions: number;
+  successfulConsultations: number;
+  failedConsultations: number;
+  monthlyActivity: DashboardMonthActivity[];
+}
+
+export interface DashboardMonthActivity {
+  year: number;
+  month: number;
+  consultations: number;
+  newIssues: number;
+  resolvedIssues: number;
+  regulatoryAssociations: number;
+  regulatoryExecutions: number;
 }
 
 export interface BillingPayment {
@@ -77,6 +103,7 @@ export interface CompanySummary {
   fiscalStatus: FiscalStatusValue;
   status: string;
   lastConsultedAt?: string;
+  nextConsultationAt?: string;
   openIssues: number;
   riskScore: number;
   riskLevel: string;
@@ -103,7 +130,6 @@ export interface CompanyDetails extends CompanySummary {
   isSimplesOption?: boolean;
   isMeiOption?: boolean;
   riskSummary?: string;
-  nextConsultationAt?: string;
 }
 
 export interface CompanyImportResult {
@@ -131,6 +157,15 @@ export interface FiscalConsultation {
   error?: string;
   durationMs: number;
   createdAt: string;
+  findings: FiscalConsultationFinding[];
+}
+
+export interface FiscalConsultationFinding {
+  title: string;
+  description?: string;
+  severity: IssueSeverityValue;
+  recommendation?: string;
+  evidenceType?: string;
 }
 
 export interface FiscalIssue {
@@ -196,10 +231,14 @@ export interface AlertItem {
   severity: IssueSeverityValue;
   isRead: boolean;
   createdAt: string;
+  companyId?: string;
+  fiscalIssueId?: string;
+  issueType?: string | number;
 }
 
 export interface RegulatoryRadarSummary {
   generatedAt: string;
+  hasSnapshot?: boolean;
   source: string;
   fromCache: boolean;
   cachedUntil?: string;
@@ -275,10 +314,52 @@ export interface CompanyAudit {
   openIssues: number;
   criticalIssues: number;
   regulatorySignals: number;
+  minimumRegulatoryMatchScore: number;
+  monitoring: CompanyMonitoringAnalytics;
   complianceSummary: string;
   nextAction: string;
   recommendations: AuditRecommendation[];
   cases: AuditCase[];
+}
+
+export interface CompanyMonitoringAnalytics {
+  totalConsultations: number;
+  successfulConsultations: number;
+  failedConsultations: number;
+  openIssues: number;
+  inReviewIssues: number;
+  reopenedIssues: number;
+  resolvedIssues: number;
+  ignoredIssues: number;
+  criticalOpenIssues: number;
+  uniqueRegulatoryMatters: number;
+  lastRadarRunAt?: string;
+  monthlyActivity: DashboardMonthActivity[];
+}
+
+export interface CompanyRegulatoryRun {
+  runId: string;
+  executedAt: string;
+  sourceDataGeneratedAt: string;
+  fromCache: boolean;
+  success: boolean;
+  documentsEvaluated: number;
+  error?: string;
+  matters: CompanyRegulatoryMatter[];
+}
+
+export interface CompanyRegulatoryMatter {
+  title: string;
+  summary: string;
+  sourceName: string;
+  sourceType: string;
+  sourceUrl: string;
+  theme: string;
+  impactLevel: string;
+  score: number;
+  reason: string;
+  matchedTerms: string;
+  suggestedAction: string;
 }
 
 export interface AuditCase {
