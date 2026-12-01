@@ -140,5 +140,12 @@ public sealed class IssueDeduplicationTests
     private sealed class NoopNotificationService : INotificationService
     {
         public Task CreateForAlertAsync(Alert alert, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task QueueRegulatoryMatchesAsync(
+            Guid organizationId,
+            Guid radarRunId,
+            Guid companyId,
+            IReadOnlyList<RegulatoryEmailMatter> matters,
+            CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }
